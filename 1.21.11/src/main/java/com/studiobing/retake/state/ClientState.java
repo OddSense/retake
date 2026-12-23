@@ -1,0 +1,466 @@
+package com.studiobing.retake.state;
+
+import java.util.function.Function;
+import net.minecraft.client.gui.screen.Screen;
+import org.jspecify.annotations.Nullable;
+import net.minecraft.client.option.KeyBinding;
+import com.studiobing.retake.Retake;
+import com.studiobing.retake.Save;
+import com.studiobing.retake.copy.Copier;
+import com.studiobing.retake.copy.Together;
+import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
+import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.option.Perspective;
+import net.minecraft.block.entity.EnchantingTableBlockEntity;
+import net.minecraft.client.particle.SpellParticle;
+import net.minecraft.client.render.chunk.ChunkBuilder;
+import net.minecraft.client.world.ClientWorld;
+import net.minecraft.entity.Entity;
+import net.minecraft.util.math.BlockPos;
+import net.minecraft.util.math.ChunkPos;
+import net.minecraft.util.math.ChunkSectionPos;
+import net.minecraft.world.LightType;
+import net.minecraft.world.chunk.ChunkNibbleArray;
+import net.minecraft.world.chunk.ChunkSection;
+import net.minecraft.world.chunk.WorldChunk;
+import net.minecraft.world.chunk.light.LightingProvider;
+
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.Consumer;
+
+/**
+ * The half of a save that lives in your game: the world as your game draws it, every entity and particle in it, and
+ * everything on screen that moves on its own (the HUD, toasts, the held item, animated textures, sounds).
+ *
+ * <p>Taken at the very start of a frame, so it matches the frame just shown. That frame is what stays on screen while
+ * a rewind is frozen.
+ */
+public final class ClientState {
+    final ClientWorld world;
+    /** Only used while saving: what to copy, all done together at the end. */
+    private List<Function<Copier.Capture, Copier.Node>> copies = new ArrayList<>();
+    private final List<String> names = new ArrayList<>();
+    private final List<Object> targets = new ArrayList<>();
+    private long luck;
+    private @Nullable Screen screen;
+    private List<List<Object>> widgets = List.of();
+    private double cursorX, cursorY;
+    /** Every captured object, with a name for the checker's report. */
+    final List<Root> roots = new ArrayList<>();
+    final Map<Object, Set<Object>> skips = new IdentityHashMap<>();
+    private SoundState sound;
+    private ClientPlayerEntity player;
+    private Entity cameraEntity;
+    private Object crosshairTarget;
+    private Entity targetedEntity;
+    private int itemUseCooldown, attackCooldown, trackingTick;
+    private long uptimeInTicks;
+    private Perspective perspective;
+    private boolean hudHidden, smoothCamera;
+    /** Chunk section → when the renderer started fading it in (real clock), for the chunk fade-in animation. */
+    final Long2LongOpenHashMap fadeStart = new Long2LongOpenHashMap();
+    /** Real clock at the save, for shifting real-time timers. */
+    public long savedMillis;
+
+    record Root(String name, Copier.Node node, Object target) {
+    }
+
+    private ClientState(ClientWorld world) {
+        this.world = world;
+    }
+
+    public static ClientState capture(MinecraftClient client, Save save) {
+        ClientWorld world = client.world;
+        ClientState s = new ClientState(world);
+        WorldJournal wj = new WorldJournal(world, true);
+        save.journals.put(world, wj);
+
+        // Which chunk objects your game has, and every block entity in them.
+        Object map = Access.chunkMap(world.getChunkManager());
+        AtomicReferenceArray<WorldChunk> chunks = Access.mapChunks(map);
+        List<WorldChunk> loaded = new ArrayList<>();
+        for (int i = 0; i < chunks.length(); i++) {
+            WorldChunk chunk = chunks.get(i);
+            if (chunk == null) continue;
+            wj.chunksAtSave.put(chunk.getPos().toLong(), chunk);
+            loaded.add(chunk);
+        }
+        Journals.copyBlockEntities(wj, loaded);
+        wj.centerX = Access.mapCenterX(map);
+        wj.centerZ = Access.mapCenterZ(map);
+        wj.radius = Access.mapRadius(map);
+
+        List<Entity> entities = new ArrayList<>();
+        for (Entity e : world.getEntities()) entities.add(e);
+        Copier.Node[] nodes = Together.capture(entities, false);
+        for (int i = 0; i < nodes.length; i++) {
+            Entity e = entities.get(i);
+            wj.clientEntities.add(new WorldJournal.EntityRecord(e, e.getUuid(), nodes[i], null));
+        }
+
+        s.add("world", world, Access.worldSkips(world));
+        s.add("interaction", client.interactionManager);
+        s.add("hud", client.inGameHud);
+        s.add("particles", client.particleManager);
+        s.add("toasts", client.getToastManager());
+        s.add("chat", client.getMessageHandler());
+        s.add("music", client.getMusicTracker());
+        s.add("network", client.getNetworkHandler(), Access.networkSkips(client.getNetworkHandler()));
+        s.add("camera", client.gameRenderer.getCamera());
+        s.add("heldItem", client.gameRenderer.firstPersonRenderer);
+        s.shallow("gameRenderer", client.gameRenderer, Access.overlay(client.gameRenderer));
+        s.shallow("worldRenderer", client.worldRenderer, Access.worldRendererDeep(client.worldRenderer));
+        s.shallow("lightmap", client.gameRenderer.getLightmapTextureManager(),
+                Access.lightmapRandom(client.gameRenderer.getLightmapTextureManager()));
+        for (Object smoother : Access.mouseSmoothers(client.mouse)) s.add("mouse", smoother);
+        for (Object animator : Access.animators(client.getTextureManager())) s.shallow("texture", animator);
+        for (Object needle : Access.needles()) s.add("needle", needle);
+        // Potion swirls and enchanting table pages each have dice of their own.
+        s.add("swirls", SpellParticle.RANDOM);
+        s.add("pages", EnchantingTableBlockEntity.RANDOM);
+        // The screen you had open, like a chest. Only its own values are copied; what's in the chest belongs to you.
+        s.screen = client.currentScreen;
+        if (s.screen != null) {
+            s.shallow("screen", s.screen);
+            s.widgets = Access.widgets(s.screen);
+            s.cursorX = Access.cursorX(client.mouse);
+            s.cursorY = Access.cursorY(client.mouse);
+        }
+        s.copyAll();
+        s.sound = SoundState.capture(client, new Copier.Capture(1024));
+        s.luck = Luck.client();
+
+        s.player = client.player;
+        s.cameraEntity = client.getCameraEntity();
+        s.crosshairTarget = client.crosshairTarget;
+        s.targetedEntity = client.targetedEntity;
+        s.itemUseCooldown = Access.itemUseCooldown(client);
+        s.attackCooldown = Access.attackCooldown(client);
+        s.trackingTick = Access.trackingTick(client);
+        s.uptimeInTicks = Access.uptimeInTicks(client);
+        s.perspective = client.options.getPerspective();
+        s.hudHidden = client.options.hudHidden;
+        s.smoothCamera = client.options.smoothCameraEnabled;
+
+        s.fadeStart.ensureCapacity(Access.builtChunks(client.worldRenderer).size());
+        for (ChunkBuilder.BuiltChunk built : Access.builtChunks(client.worldRenderer)) {
+            s.fadeStart.put(built.getSectionPos(), Access.fadeStart(built));
+        }
+        return s;
+    }
+
+    /** The big things a save copies, for practice runs. */
+    public static List<Consumer<Copier.Capture>> everything(MinecraftClient client) {
+        List<Consumer<Copier.Capture>> out = new ArrayList<>();
+        ClientWorld world = client.world;
+        for (Entity e : world.getEntities()) out.add(c -> c.root(e));
+        Set<Object> skip = Access.worldSkips(world);
+        out.add(c -> c.root(world, skip));
+        for (Object o : new Object[]{client.interactionManager, client.inGameHud, client.particleManager,
+                client.getToastManager(), client.getNetworkHandler(), client.gameRenderer.getCamera(),
+                client.gameRenderer.firstPersonRenderer}) {
+            if (o != null) out.add(c -> c.root(o));
+        }
+        return out;
+    }
+
+    private void add(String name, Object o) {
+        later(name, o, c -> c.root(o));
+    }
+
+    private void add(String name, Object o, Set<Object> skip) {
+        if (o == null) return;
+        skips.put(o, skip);
+        later(name, o, c -> c.root(o, skip));
+    }
+
+    private void shallow(String name, Object o, Object... deep) {
+        later(name, o, c -> c.shallow(o, deep));
+    }
+
+    private void later(String name, Object o, Function<Copier.Capture, Copier.Node> copy) {
+        if (o == null) return;
+        names.add(name);
+        targets.add(o);
+        copies.add(copy);
+    }
+
+    private static String slowest = "";
+
+    /** The slowest part of the last save and how long it took, for the log. */
+    public static String slowest() {
+        return slowest;
+    }
+
+    private void copyAll() {
+        long[] took = new long[copies.size()];
+        List<Function<Copier.Capture, Copier.Node>> timed = new ArrayList<>();
+        for (int i = 0; i < took.length; i++) {
+            int at = i;
+            timed.add(c -> {
+                long start = System.nanoTime();
+                Copier.Node node = copies.get(at).apply(c);
+                took[at] = System.nanoTime() - start;
+                return node;
+            });
+        }
+        Copier.Node[] nodes = Together.each(timed);
+        int worst = 0;
+        for (int i = 0; i < nodes.length; i++) {
+            roots.add(new Root(names.get(i), nodes[i], targets.get(i)));
+            if (took[i] > took[worst]) worst = i;
+        }
+        if (took.length > 0) slowest = names.get(worst) + " " + took[worst] / 1_000_000 + " ms";
+        copies = List.of();
+        names.clear();
+        targets.clear();
+    }
+
+    // ================================================================ restore
+
+    public @Nullable Screen screen() {
+        return screen;
+    }
+
+    /** Shows the same screen object again instead of opening it anew, which would scroll it up and empty its text. */
+    private void restoreScreen(MinecraftClient client) {
+        if (client.currentScreen != screen) {
+            if (screen == null) {
+                client.setScreen(null);
+                return;
+            }
+            client.currentScreen = screen;
+        }
+        if (screen == null) return;
+        Access.setWidgets(screen, widgets);
+        int w = client.getWindow().getScaledWidth(), h = client.getWindow().getScaledHeight();
+        if (screen.width != w || screen.height != h) screen.resize(w, h);
+        KeyBinding.unpressAll();
+        client.mouse.unlockCursor();
+        Access.moveCursor(client, cursorX, cursorY);
+    }
+
+    /** Whether your game is showing the world this save was made in, and not another dimension. */
+    public boolean sameWorld(MinecraftClient client) {
+        return client.world == world;
+    }
+
+    /**
+     * Puts everything back. Render thread, game frozen, server already restored. Returns whether any part of the world
+     * has to be drawn again.
+     */
+    public boolean restore(MinecraftClient client, Save save) {
+        WorldJournal wj = save.journals.get(world);
+        Blocks.redraw = false;
+        Journals.restoring = save;
+        boolean crossing = !sameWorld(client);
+        try {
+            if (crossing) {
+                // The world you left is still remembered by the save, chunks and all. Only its drawing has to start over.
+                Access.showWorld(client, world);
+                Blocks.redraw = true;
+            }
+            Copier.Restore restore = new Copier.Restore();
+            restoreChunks(client, wj);
+            for (var entry : wj.sections.long2ObjectEntrySet()) {
+                WorldChunk chunk = wj.chunksAtSave.get(entry.getLongKey());
+                if (chunk == null) continue;
+                ChunkSection[] saved = entry.getValue();
+                for (int i = 0; i < saved.length; i++) if (saved[i] != null) Blocks.writeSection(chunk, i, saved[i], true);
+            }
+            for (Map.Entry<BlockPos, Object> e : wj.blockEntities.entrySet()) {
+                WorldChunk chunk = wj.chunksAtSave.get(ChunkPos.toLong(e.getKey().getX() >> 4, e.getKey().getZ() >> 4));
+                if (chunk != null) Blocks.restoreBlockEntity(chunk, e.getKey(), e.getValue(), restore);
+            }
+            Blocks.finishClient(world);
+            restoreEntities(client, wj, restore);
+
+            // Sounds first: starting them again adds subtitles, which the HUD restore then sets back.
+            sound.restore(client, restore);
+            for (Root r : roots) restore.root(r.node);
+
+            if (crossing) Access.forgetCamera(client.worldRenderer);
+            Luck.setClient(luck);
+            client.player = player;
+            client.setCameraEntity(cameraEntity);
+            client.crosshairTarget = (net.minecraft.util.hit.HitResult) crosshairTarget;
+            client.targetedEntity = targetedEntity;
+            // Only now, because closing the death screen while still dead opens a new one.
+            restoreScreen(client);
+            Access.setItemUseCooldown(client, itemUseCooldown);
+            Access.setAttackCooldown(client, attackCooldown);
+            Access.setTrackingTick(client, trackingTick);
+            Access.setUptimeInTicks(client, uptimeInTicks);
+            client.options.setPerspective(perspective);
+            client.options.hudHidden = hudHidden;
+            client.options.smoothCameraEnabled = smoothCamera;
+
+            Access.reuploadAnimations(client.getTextureManager());
+            client.getMapTextureManager().clear();
+        } finally {
+            Journals.restoring = null;
+        }
+        return Blocks.redraw;
+    }
+
+    /** Puts the same chunk objects back where they were, dropping any your game received after the save. */
+    private void restoreChunks(MinecraftClient client, WorldJournal wj) {
+        Object map = Access.chunkMap(world.getChunkManager());
+        AtomicReferenceArray<WorldChunk> chunks = Access.mapChunks(map);
+        LightingProvider light = world.getLightingProvider();
+
+        for (int i = 0; i < chunks.length(); i++) {
+            WorldChunk chunk = chunks.get(i);
+            if (chunk != null && wj.chunksAtSave.get(chunk.getPos().toLong()) != chunk) dropChunk(map, i, chunk, light);
+        }
+        world.getChunkManager().setChunkMapCenter(wj.centerX, wj.centerZ);
+        if (Access.mapRadius(map) != wj.radius) {
+            Retake.LOG.warn("Render distance changed since the save; some chunks may be missing until resent");
+        }
+        for (var entry : wj.chunksAtSave.long2ObjectEntrySet()) {
+            WorldChunk chunk = entry.getValue();
+            ChunkPos pos = chunk.getPos();
+            if (!Access.mapInRadius(map, pos.x, pos.z)) continue;
+            int index = Access.mapIndex(map, pos.x, pos.z);
+            WorldChunk there = chunks.get(index);
+            if (there == chunk) continue;
+            if (there != null) dropChunk(map, index, there, light);
+            Access.mapSet(map, index, chunk);
+
+            WorldJournal.Unloaded u = wj.unloaded.remove(chunk);
+            if (u != null) {
+                int bottom = light.getBottomY();
+                for (int i = 0; i < u.blockLight().length; i++) {
+                    ChunkSectionPos sp = ChunkSectionPos.from(pos, bottom + i);
+                    light.enqueueSectionData(LightType.BLOCK, sp, copy(u.blockLight()[i]));
+                    light.enqueueSectionData(LightType.SKY, sp, copy(u.skyLight()[i]));
+                }
+            }
+            Blocks.redraw = true;
+            light.setColumnEnabled(pos, true);
+            ChunkSection[] sections = chunk.getSectionArray();
+            for (int i = 0; i < sections.length; i++) {
+                light.setSectionStatus(ChunkSectionPos.from(pos, chunk.sectionIndexToCoord(i)), sections[i].isEmpty());
+            }
+            world.resetChunkColor(pos);
+            world.scheduleChunkRenders(pos.x - 1, world.getBottomSectionCoord(), pos.z - 1, pos.x + 1,
+                    world.getTopSectionCoord(), pos.z + 1);
+            client.worldRenderer.scheduleNeighborUpdates(pos);
+            SodiumChunks.chunkIsBack(world, pos.x, pos.z);
+        }
+    }
+
+    private static ChunkNibbleArray copy(ChunkNibbleArray a) {
+        return a == null ? null : a.copy();
+    }
+
+    private void dropChunk(Object map, int index, WorldChunk chunk, LightingProvider light) {
+        Access.mapUnload(map, index, chunk);
+        ChunkPos pos = chunk.getPos();
+        light.setColumnEnabled(pos, false);
+        for (int y = light.getBottomY(); y < light.getTopY(); y++) {
+            ChunkSectionPos sp = ChunkSectionPos.from(pos, y);
+            light.enqueueSectionData(LightType.BLOCK, sp, null);
+            light.enqueueSectionData(LightType.SKY, sp, null);
+        }
+        for (int y = world.getBottomSectionCoord(); y <= world.getTopSectionCoord(); y++) {
+            light.setSectionStatus(ChunkSectionPos.from(pos, y), true);
+        }
+    }
+
+    private void restoreEntities(MinecraftClient client, WorldJournal wj, Copier.Restore restore) {
+        Set<Entity> saved = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        for (WorldJournal.EntityRecord r : wj.clientEntities) saved.add(r.entity());
+        List<Entity> present = new ArrayList<>();
+        for (Entity e : world.getEntities()) present.add(e);
+        Set<Entity> live = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
+        for (Entity e : present) {
+            if (saved.contains(e)) live.add(e);
+            else world.removeEntity(e.getId(), Entity.RemovalReason.DISCARDED);
+        }
+        for (WorldJournal.EntityRecord r : wj.clientEntities) restore.root(r.node());
+        for (WorldJournal.EntityRecord r : wj.clientEntities) {
+            Entity e = r.entity();
+            if (live.contains(e)) Access.updateSection(e);
+            else world.addEntity(e);
+        }
+    }
+
+    // ================================================================ after the freeze
+
+    /**
+     * The parts of the screen that still move while frozen (toasts, the HUD and held back messages use the real clock)
+     * go back to their saved state, every frozen frame and once more right before the game carries on. The view keys
+     * (third person, hidden HUD, smooth camera) go back too.
+     */
+    public void reapply(MinecraftClient client) {
+        Copier.Restore restore = new Copier.Restore();
+        for (Root r : roots) {
+            if (r.name.equals("hud") || r.name.equals("toasts") || r.name.equals("chat")) {
+                restore.root(r.node);
+            }
+        }
+        client.options.setPerspective(perspective);
+        client.options.hudHidden = hudHidden;
+        client.options.smoothCameraEnabled = smoothCamera;
+    }
+
+    /** The chunk fade-in times, shifted so faded-in chunks stay faded in. */
+    public void restoreFades(MinecraftClient client, long shift) {
+        for (ChunkBuilder.BuiltChunk built : Access.builtChunks(client.worldRenderer)) {
+            long sp = built.getSectionPos();
+            if (fadeStart.containsKey(sp)) {
+                long t = fadeStart.get(sp);
+                Access.setFadeStart(built, t == 0 ? 0 : t + shift);
+            } else if (Access.fadeStart(built) != 0) {
+                // Wasn't drawn at the save, but is now: it was rebuilt by the rewind and should look settled.
+                Access.setFadeStart(built, 1);
+            }
+        }
+    }
+
+    // ================================================================ the checker
+
+    /** Captures the same objects again and lists what differs from the save. */
+    public Copier.Diff check(int max) {
+        Copier.Diff diff = new Copier.Diff(max);
+        Copier.Capture now = new Copier.Capture();
+        for (Root r : roots) {
+            Set<Object> skip = skips.get(r.target);
+            Copier.Node n = r.node instanceof Copier.Obj && isShallow(r.name) ? shallowAgain(now, r)
+                    : skip != null ? now.root(r.target, skip) : now.root(r.target);
+            diff.compare(r.name, r.node, n);
+        }
+        return diff;
+    }
+
+    private static boolean isShallow(String name) {
+        return name.equals("gameRenderer") || name.equals("worldRenderer") || name.equals("lightmap") || name.equals("texture");
+    }
+
+    private Copier.Node shallowAgain(Copier.Capture now, Root r) {
+        MinecraftClient client = MinecraftClient.getInstance();
+        return switch (r.name) {
+            case "gameRenderer" -> now.shallow(r.target, Access.overlay(client.gameRenderer));
+            case "worldRenderer" -> now.shallow(r.target, Access.worldRendererDeep(client.worldRenderer));
+            case "lightmap" -> now.shallow(r.target, Access.lightmapRandom(client.gameRenderer.getLightmapTextureManager()));
+            default -> now.shallow(r.target);
+        };
+    }
+
+    public Copier.Diff checkEntities(Save save, int max) {
+        Copier.Diff diff = new Copier.Diff(max);
+        WorldJournal wj = save.journals.get(world);
+        Copier.Capture now = new Copier.Capture();
+        for (WorldJournal.EntityRecord r : wj.clientEntities) {
+            diff.compare("entity " + r.entity().getType().getUntranslatedName(), r.node(), now.root(r.entity()));
+        }
+        return diff;
+    }
+}

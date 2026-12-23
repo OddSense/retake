@@ -1,0 +1,23 @@
+{
+  "key.category.retake.retake": "Retake",
+  "key.retake.save": "Save",
+  "key.retake.rewind": "Rewind",
+  "key.retake.saves": "Saves",
+  "retake.saves.title": "Saves",
+  "retake.saves.none": "No saves yet",
+  "retake.saves.list_view": "List View",
+  "retake.saves.grid_view": "Grid View",
+  "retake.saves.rename": "Rename",
+  "retake.saves.delete_confirm": "Delete %s?",
+  "retake.saves.delete": "Delete",
+  "retake.saves.label": "Save %s",
+  "retake.saves.initial": "Initial Join",
+  "retake.keys.left_click": "Left-click",
+  "retake.keys.right_click": "Right-click",
+  "retake.keys.shift": "Shift",
+  "retake.keys.ctrl": "Ctrl",
+  "retake.rewinding": "Rewinding",
+  "retake.check.started": "Checking rewind",
+  "retake.check.passed": "Check passed",
+  "retake.check.failed": "%s differences found. Details in retake-check.txt"
+}

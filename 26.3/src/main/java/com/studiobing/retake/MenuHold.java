@@ -1,0 +1,75 @@
+package com.studiobing.retake;
+
+import com.studiobing.retake.state.Access;
+import com.studiobing.retake.ui.SavesScreen;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.server.IntegratedServer;
+import net.minecraft.client.sounds.SoundManager;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.util.Util;
+
+/**
+ * Holds still what keeps going while the saves menu is open. The game pauses the world by itself, but not the music,
+ * the shimmer on enchanted things, the messages in the corner or stopwatches. With those held too, the menu closes on the very
+ * moment it opened at, so the Retake Cutter app can leave it out of a video and nobody can tell.
+ */
+public final class MenuHold {
+    private static boolean on;
+    private static long patterns;
+    private static long lastFrame;
+    private static long start;
+    private static double cursorX, cursorY;
+
+    /** The menu is coming up. Also called when it's back from asking whether to delete a save. */
+    public static void start(Minecraft client) {
+        if (on || client.level == null) return;
+        on = true;
+        TakeLog.menu(true);
+        start = lastFrame = Util.getMillis();
+        patterns = RealClock.pattern(lastFrame);
+        RealClock.holdPatterns(patterns);
+        client.getSoundManager().pauseAllExcept(SoundSource.UI);
+        cursorX = Access.cursorX(client.mouseHandler);
+        cursorY = Access.cursorY(client.mouseHandler);
+    }
+
+    /** Start of every frame, after the keys and clicks that can close the menu. */
+    static void onFrame(Minecraft client) {
+        if (!on) return;
+        long now = Util.getMillis();
+        RealClock.shift(client, now - lastFrame);
+        lastFrame = now;
+        Screen screen = client.gui.screen();
+        if (screen instanceof SavesScreen || screen instanceof ConfirmScreen) return;
+        end();
+        SoundManager sounds = client.getSoundManager();
+        // Or the click on Done is still heard after the menu is gone.
+        sounds.stop(null, SoundSource.UI);
+        if (screen == null || client.level == null) return;
+        // The menu was opened on top of another screen. The game only lets sounds carry on once no screen is left.
+        sounds.resume();
+        if (screen.isPauseScreen()) sounds.pauseAllExcept(SoundSource.MUSIC, SoundSource.UI);
+        Access.moveCursor(client, cursorX, cursorY);
+    }
+
+    /** The menu is gone, or a rewind is about to take it away. */
+    static void end() {
+        if (!on) return;
+        on = false;
+        TakeLog.menu(false);
+        RealClock.runPatterns(patterns);
+        IntegratedServer server = Minecraft.getInstance().getSingleplayerServer();
+        long held = Util.getMillis() - start;
+        if (Timeline.alive(server)) server.execute(() -> Access.shiftStopwatches(server, held));
+    }
+
+    /** Whether the menu is open, so no new music may start. */
+    public static boolean on() {
+        return on;
+    }
+
+    private MenuHold() {
+    }
+}

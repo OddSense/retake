@@ -1,0 +1,9 @@
+// Prints the libraries a port is built against, without the game itself.
+allprojects {
+    afterEvaluate {
+        tasks.register("libraries") {
+            def files = (configurations.runtimeClasspath + configurations.compileClasspath)
+            doLast { println "LIBRARIES " + files.files.findAll { !it.name.startsWith("minecraft-") }.collect { it.path }.unique().join(":") }
+        }
+    }
+}

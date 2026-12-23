@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "retake",
+  "version": "${version}",
+  "name": "Retake",
+  "description": "",
+  "authors": ["OddSense"],
+  "license": "ARR",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["com.studiobing.retake.Retake"]
+  },
+  "mixins": ["retake.mixins.json"],
+  "accessWidener": "retake.accesswidener",
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "~26.3",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

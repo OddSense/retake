@@ -1,0 +1,42 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "com.studiobing.retake.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "EntityMixin",
+    "EntityTypeMixin",
+    "PacketApplyBatcherMixin",
+    "RandomSeedMixin",
+    "SensorMixin",
+    "WorldChunkMixin",
+    "client.ClientPlayerEntityMixin",
+    "client.ClientWorldMixin",
+    "client.GameRendererMixin",
+    "client.KeyBindingMixin",
+    "client.KeyboardMixin",
+    "client.MinecraftClientMixin",
+    "client.MouseMixin",
+    "client.NeedleAngleStateMixin",
+    "client.RenderSystemMixin",
+    "client.TextureManagerMixin",
+    "client.TextureTransformMixin",
+    "client.WorldBorderRenderingMixin",
+    "server.MinecraftServerMixin",
+    "server.PersistentStateManagerMixin",
+    "server.PlayerEntityMixin",
+    "server.SerializingRegionBasedStorageMixin",
+    "server.ServerChunkLoadingManagerMixin",
+    "server.ServerCommonNetworkHandlerMixin",
+    "server.ServerPlayerEntityMixin",
+    "server.ServerPlayerInteractionManagerMixin",
+    "server.ServerEntityManagerMixin",
+    "sound.AbstractSoundInstanceMixin",
+    "sound.MusicTrackerMixin",
+    "sound.SoundSystemMixin",
+    "sound.SourceMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

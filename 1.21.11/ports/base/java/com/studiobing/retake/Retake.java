@@ -1,0 +1,112 @@
+package com.studiobing.retake;
+
+import com.mojang.blaze3d.platform.InputConstants;
+import com.studiobing.retake.state.Luck;
+import com.studiobing.retake.ui.SavesScreen;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.resources.Identifier;
+import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import org.lwjgl.glfw.GLFW;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * Retake: save a moment, rewind to it, and carry on so smoothly nobody watching a recording can tell.
+ *
+ * <p>Three keys: Save (I), Rewind (O, hold to look at the saved frame first) and Saves (L, the menu of every
+ * save). Singleplayer only, because rewinding needs both the world and your game in the same program.
+ */
+public final class Retake implements ClientModInitializer {
+    public static final String ID = "retake";
+    public static final Logger LOG = LoggerFactory.getLogger("Retake");
+
+    private static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(ID, "retake"));
+    static KeyMapping saveKey;
+    static KeyMapping rewindKey;
+    static KeyMapping savesKey;
+    private static int worldsJoined;
+
+    @Override
+    public void onInitializeClient() {
+        TakeLog.prepare();
+        saveKey = KeyBindingHelper.registerKeyBinding(new KeyMapping("key.retake.save", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_I, CATEGORY));
+        rewindKey = KeyBindingHelper.registerKeyBinding(new KeyMapping("key.retake.rewind", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_O, CATEGORY));
+        savesKey = KeyBindingHelper.registerKeyBinding(new KeyMapping("key.retake.saves", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_L, CATEGORY));
+
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
+            int left = worldsJoined;
+            client.execute(() -> {
+                // Might only run once the next world is already open, whose saves have to stay.
+                if (left == worldsJoined) leaveWorld();
+            });
+        });
+        ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
+            worldsJoined++;
+            leaveWorld();
+            Saves.load(client);
+            // Behind the curtain everything has run before, and practicing would only delay it.
+            if (!Curtain.up()) WarmUp.joined();
+            InitialJoin.joined(client);
+        });
+        ServerLifecycleEvents.SERVER_STARTED.register(Curtain::onServerStarted);
+        ClientTickEvents.END_CLIENT_TICK.register(Retake::afterTick);
+
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registry) -> dispatcher.register(
+                ClientCommandManager.literal("retake").then(ClientCommandManager.literal("check").executes(ctx -> {
+                    Minecraft client = Minecraft.getInstance();
+                    client.execute(() -> Checker.start(client));
+                    return 1;
+                }))));
+    }
+
+    /** Start of every frame (render thread), before anything in the frame runs. */
+    public static void onFrameStart(Minecraft client) {
+        Luck.onRenderThread();
+        Curtain.onFrame(client);
+        ScreenKeys.onFrame(client);
+        MenuHold.onFrame(client);
+        if (client.level == null) return;
+        Timeline.onFrameStart(client);
+        Checker.onFrame(client);
+    }
+
+    /** Whether this key press belongs to one of our three keys. */
+    public static boolean isOurKey(KeyEvent input) {
+        return saveKey.matches(input) || rewindKey.matches(input) || savesKey.matches(input);
+    }
+
+    private static void afterTick(Minecraft client) {
+        if (client.level == null || Timeline.isFrozen() || Curtain.up() || Checker.active()) return;
+        WarmUp.tick(client);
+        Timeline.tick(client);
+        InitialJoin.tick(client);
+        while (saveKey.consumeClick()) Timeline.requestSave(client);
+        while (rewindKey.consumeClick()) rewindToLast();
+        while (savesKey.consumeClick()) {
+            if (client.screen == null) client.setScreen(new SavesScreen(null));
+        }
+    }
+
+    static void rewindToLast() {
+        Save save = Saves.current();
+        if (save != null) Timeline.requestRewind(save);
+    }
+
+    /** Opens a rewind chosen in the saves menu. */
+    public static void rewindTo(Minecraft client, Save save) {
+        Timeline.requestRewind(save);
+    }
+
+    private static void leaveWorld() {
+        Timeline.reset();
+        Saves.clear();
+    }
+}

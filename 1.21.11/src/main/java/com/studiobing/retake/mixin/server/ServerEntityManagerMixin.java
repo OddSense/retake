@@ -1,0 +1,60 @@
+package com.studiobing.retake.mixin.server;
+
+import java.util.stream.Stream;
+import org.spongepowered.asm.mixin.Unique;
+import com.studiobing.retake.StoredSaves;
+import com.studiobing.retake.state.Journals;
+import com.studiobing.retake.state.ServerState;
+import net.minecraft.entity.Entity;
+import net.minecraft.server.world.ServerEntityManager;
+import net.minecraft.world.entity.EntityLike;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+/** Tells the saves which entities are new and which were read from disk, and keeps two entities from ever sharing a number. */
+@Mixin(ServerEntityManager.class)
+public abstract class ServerEntityManagerMixin {
+    /** Set while the animals and villagers of newly made land are put into the world. */
+    @Unique
+    private boolean retake$newLand;
+
+    @Inject(method = "addEntities", at = @At("HEAD"))
+    private void retake$newLand(Stream<?> entities, CallbackInfo ci) {
+        retake$newLand = true;
+    }
+
+    @Inject(method = "addEntities", at = @At("RETURN"))
+    private void retake$newLandDone(Stream<?> entities, CallbackInfo ci) {
+        retake$newLand = false;
+    }
+
+    @Inject(method = "addEntity(Lnet/minecraft/world/entity/EntityLike;Z)Z", at = @At("HEAD"))
+    private void retake$added(EntityLike entity, boolean existing, CallbackInfoReturnable<Boolean> cir) {
+        // If the world already has it, the game turns this copy away, and it must not be remembered either.
+        if (!(entity instanceof Entity e) || ((ServerEntityManager<?>) (Object) this).has(e.getUuid())) return;
+        if (existing || retake$newLand) Journals.onServerEntityRead(e);
+        else Journals.onServerEntityMade(e);
+    }
+
+    @Inject(method = "scheduleRead", at = @At("HEAD"))
+    private void retake$reading(long chunkPos, CallbackInfo ci) {
+        Journals.onEntitiesReading((ServerEntityManager<?>) (Object) this, chunkPos);
+    }
+
+    /** Unloading writes to the world's files, so it waits while they're being copied for a save. */
+    @Inject(method = "unloadChunks", at = @At("HEAD"), cancellable = true)
+    private void retake$leaveFilesAlone(CallbackInfo ci) {
+        if (StoredSaves.copying()) ci.cancel();
+    }
+
+    /** The first step that files an entity under its number, so the last moment it can still change. */
+    @Inject(method = "startTracking(Lnet/minecraft/world/entity/EntityLike;)V", at = @At("HEAD"))
+    private void retake$freeNumber(EntityLike entity, CallbackInfo ci) {
+        if (entity instanceof Entity e) {
+            ServerState.giveFreeNumber(((ServerEntityManager<?>) (Object) this).index.get(e.getId()), e);
+        }
+    }
+}
