@@ -80,6 +80,8 @@ accessible	field	net/minecraft/client/player/FirstPersonHandsAndItems	oOffHandHe
 accessible	field	net/minecraft/client/player/FirstPersonHandsAndItems	offHandHeight	F
 accessible	field	net/minecraft/client/player/FirstPersonHandsAndItems	offHandItem	Lnet/minecraft/world/item/ItemStack;
 accessible	field	net/minecraft/client/player/LocalPlayer	ambientSoundHandlers	Ljava/util/List;
+accessible	field	net/minecraft/client/player/LocalPlayer	xRotLast	F
+accessible	field	net/minecraft/client/player/LocalPlayer	yRotLast	F
 accessible	field	net/minecraft/client/renderer/GameRenderer	lightmapRenderStateExtractor	Lnet/minecraft/client/renderer/LightmapRenderStateExtractor;
 accessible	field	net/minecraft/client/renderer/LevelEventHandler	playingJukeboxSongs	Ljava/util/Map;
 accessible	field	net/minecraft/client/renderer/LevelRenderer	transientBlockRemovalQueue	Ljava/util/concurrent/BlockingQueue;
@@ -174,6 +176,8 @@ accessible	field	net/minecraft/world/level/entity/PersistentEntitySectionManager
 accessible	field	net/minecraft/world/level/storage/SavedDataStorage	cache	Ljava/util/Map;
 accessible	field	net/minecraft/world/level/storage/SavedDataStorage	pendingWriteFuture	Ljava/util/concurrent/CompletableFuture;
 accessible	field	net/minecraft/world/ticks/LevelTicks	nextTickForContainer	Lit/unimi/dsi/fastutil/longs/Long2LongMap;
+accessible	method	net/minecraft/client/Minecraft	pick	(F)V
+accessible	method	net/minecraft/client/Minecraft	startUseItem	()V
 accessible	method	net/minecraft/client/gui/components/SubtitleOverlay$SoundPlayedAt	<init>	(Lnet/minecraft/world/phys/Vec3;J)V
 accessible	method	net/minecraft/client/gui/screens/inventory/CreativeModeInventoryScreen	refreshSearchResults	()V
 accessible	method	net/minecraft/client/multiplayer/ClientChunkCache$Storage	drop	(ILnet/minecraft/world/level/chunk/LevelChunk;)V
@@ -190,5 +194,7 @@ accessible	method	net/minecraft/server/PlayerAdvancements	registerListeners	(Lne
 accessible	method	net/minecraft/server/level/ChunkMap	save	(Lnet/minecraft/world/level/chunk/ChunkAccess;)Z
 accessible	method	net/minecraft/server/level/ServerChunkCache	getChunkFutureMainThread	(IILnet/minecraft/world/level/chunk/status/ChunkStatus;Z)Ljava/util/concurrent/CompletableFuture;
 accessible	method	net/minecraft/world/entity/Entity	unsetRemoved	()V
+accessible	method	net/minecraft/world/item/BlockItem	getPlacementState	(Lnet/minecraft/world/item/context/BlockPlaceContext;)Lnet/minecraft/world/level/block/state/BlockState;
+accessible	method	net/minecraft/world/item/Item	getPlayerPOVHitResult	(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/level/ClipContext$Fluid;)Lnet/minecraft/world/phys/BlockHitResult;
 accessible	method	net/minecraft/world/level/chunk/LevelChunk	removeBlockEntityTicker	(Lnet/minecraft/core/BlockPos;)V
 accessible	method	net/minecraft/world/level/chunk/LevelChunk	updateBlockEntityTicker	(Lnet/minecraft/world/level/block/entity/BlockEntity;)V

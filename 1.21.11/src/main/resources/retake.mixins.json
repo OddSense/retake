@@ -4,6 +4,7 @@
   "package": "com.studiobing.retake.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "ChunkSectionMixin",
     "EntityMixin",
     "EntityTypeMixin",
     "PacketApplyBatcherMixin",

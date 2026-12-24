@@ -54,7 +54,8 @@ public final class Checker {
     }
 
     static void start(Minecraft client) {
-        if (step != null || client.getSingleplayerServer() == null || Timeline.inProgress() != null) return;
+        Save now = Timeline.inProgress();
+        if (step != null || client.getSingleplayerServer() == null || now != null && !now.quiet) return;
         report.clear();
         runA = null;
         runB = null;

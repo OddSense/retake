@@ -120,23 +120,25 @@ final class Blocks {
 
     private static void journalForOthers(WorldChunk chunk, int index) {
         Save restoring = Journals.restoring;
+        ChunkSection copy = null;
         for (Save save : Saves.active) {
             if (save == restoring) continue;
             WorldJournal wj = save.journals.get(chunk.getWorld());
             if (wj == null) continue;
             if (wj.client && wj.chunksAtSave.get(chunk.getPos().toLong()) != chunk) continue;
-            Journals.copySection(wj, chunk, index);
+            copy = Journals.copySection(wj, chunk, index, copy);
         }
     }
 
     /** Puts one block entity back: the same object with its saved data, or nothing if there was none. */
     static void restoreBlockEntity(WorldChunk chunk, BlockPos pos, Object saved, Copier.Restore restore) {
         Save restoring = Journals.restoring;
+        Object copy = null;
         for (Save save : Saves.active) {
             if (save == restoring) continue;
             WorldJournal wj = save.journals.get(chunk.getWorld());
             if (wj == null || (wj.client && wj.chunksAtSave.get(chunk.getPos().toLong()) != chunk)) continue;
-            Journals.copyBlockEntity(wj, chunk, pos);
+            copy = Journals.copyBlockEntity(wj, chunk, pos, copy);
         }
         BlockEntity live = chunk.getBlockEntities().get(pos);
         if (saved == WorldJournal.NONE) {

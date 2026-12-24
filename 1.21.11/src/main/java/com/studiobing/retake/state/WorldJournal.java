@@ -96,6 +96,8 @@ public final class WorldJournal {
     }
 
     record Ticks(List<OrderedTick<Block>> blocks, List<OrderedTick<Fluid>> fluids) {
+        /** Most chunks have nothing going on, and there are thousands of them. */
+        static final Ticks NONE = new Ticks(List.of(), List.of());
     }
 
     /** What a client chunk held when it was dropped after the save, so it can be put back exactly. */

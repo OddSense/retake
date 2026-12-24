@@ -6,6 +6,7 @@
   "description": "",
   "authors": ["OddSense"],
   "license": "ARR",
+  "icon": "assets/retake/icon.png",
   "environment": "client",
   "entrypoints": {
     "client": ["com.studiobing.retake.Retake"]

@@ -26,6 +26,11 @@ final class InitialJoin {
         ticks = quietTicks = chunks = 0;
     }
 
+    /** Whether it's still to come. */
+    static boolean waiting() {
+        return wanted;
+    }
+
     static void tick(Minecraft client) {
         if (!wanted || client.screen instanceof LevelLoadingScreen) return;
         // Nothing happens while the game is paused, and the menu would be in the picture.
@@ -43,7 +48,7 @@ final class InitialJoin {
         if (client.screen != null) return true;
         for (KeyMapping key : client.options.keyMappings) {
             // Going back to an older save, or to the menu for one, has nothing to do with this world's first moment.
-            if (key.isDown() && key != Retake.rewindKey && key != Retake.savesKey) return true;
+            if (key.isDown() && key != Retake.rewindKey && key != Retake.secondsKey && key != Retake.savesKey) return true;
         }
         return false;
     }

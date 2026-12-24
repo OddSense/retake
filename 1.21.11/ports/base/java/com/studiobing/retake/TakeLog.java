@@ -43,14 +43,14 @@ final class TakeLog {
     }
 
     /**
-     * The picture on screen right now is the one this save goes back to.
+     * The picture that was on screen when this save was made is the one it goes back to. Can be noted a while later.
      *
-     * @param stood how many milliseconds the game's clock stood still for it, so the cutter can leave them out. Mostly
-     *              none, because the game catches up on a short pause by itself.
+     * <p>Mostly the game catches up on the short pause a save makes by itself. If not, the cutter has to leave it out.
      */
-    static void saved(Save save, long nanos, long stood) {
-        JsonObject line = line("save", save, nanos);
-        if (stood > 0) line.addProperty("resumed", SlowMotion.real(nanos + stood * 1_000_000));
+    static void saved(Save save) {
+        save.noted = true;
+        JsonObject line = named(lineAt("save", save.realNanos), save);
+        if (save.stood > 0) line.addProperty("resumed", save.resumedNanos);
         write(line);
     }
 
@@ -93,15 +93,15 @@ final class TakeLog {
      *                so this is where the cutter has to put the save's own moment.
      */
     static void rewound(Save save, long pressed, long shown, long resumed, long clock) {
-        JsonObject line = line("rewind", save, resumed);
+        if (!save.noted) saved(save);
+        JsonObject line = named(line("rewind", resumed), save);
         line.addProperty("pressed", SlowMotion.real(pressed));
         line.addProperty("shown", SlowMotion.real(shown));
         line.addProperty("clock", SlowMotion.real(clock));
         write(line);
     }
 
-    private static JsonObject line(String what, Save save, long nanos) {
-        JsonObject line = line(what, nanos);
+    private static JsonObject named(JsonObject line, Save save) {
         // Numbers start over in every world, but no two saves were made at the same moment.
         line.addProperty("save", save.madeAt.toString());
         line.addProperty("number", save.number);

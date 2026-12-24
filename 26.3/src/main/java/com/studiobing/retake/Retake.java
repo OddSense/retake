@@ -20,8 +20,8 @@ import org.slf4j.LoggerFactory;
 /**
  * Retake: save a moment, rewind to it, and carry on so smoothly nobody watching a recording can tell.
  *
- * <p>Four keys: Save (I), Rewind (O, hold to look at the saved frame first), Saves (L, the menu of every save) and
- * Toggle Slow Motion (B). Singleplayer only, because rewinding needs both the world and your game in the same program.
+ * <p>Five keys: Save (I), Rewind (O, hold to look at the saved frame first), Rewind Seconds (comma, holds the same way), Saves
+ * (L, the menu of every save) and Toggle Slow Motion (B). Singleplayer only, because rewinding needs both the world and your game in the same program.
  */
 public final class Retake implements ClientModInitializer {
     public static final String ID = "retake";
@@ -30,6 +30,7 @@ public final class Retake implements ClientModInitializer {
     private static final KeyMapping.Category CATEGORY = KeyMapping.Category.register(Identifier.fromNamespaceAndPath(ID, "retake"));
     static KeyMapping saveKey;
     static KeyMapping rewindKey;
+    static KeyMapping secondsKey;
     static KeyMapping savesKey;
     static KeyMapping slowKey;
     private static int worldsJoined;
@@ -39,6 +40,7 @@ public final class Retake implements ClientModInitializer {
         TakeLog.prepare();
         saveKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.retake.save", InputConstants.Type.KEYBOARD, InputConstants.KEY_I, CATEGORY));
         rewindKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.retake.rewind", InputConstants.Type.KEYBOARD, InputConstants.KEY_O, CATEGORY));
+        secondsKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.retake.rewind_seconds", InputConstants.Type.KEYBOARD, InputConstants.KEY_COMMA, CATEGORY));
         savesKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.retake.saves", InputConstants.Type.KEYBOARD, InputConstants.KEY_L, CATEGORY));
         slowKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.retake.slow_motion", InputConstants.Type.KEYBOARD, InputConstants.KEY_B, CATEGORY));
 
@@ -57,6 +59,7 @@ public final class Retake implements ClientModInitializer {
             // Behind the curtain everything has run before, and practicing would only delay it.
             if (!Curtain.up()) WarmUp.joined();
             InitialJoin.joined(client);
+            Trail.joined();
         });
         ServerLifecycleEvents.SERVER_STARTED.register(Curtain::onServerStarted);
         ClientTickEvents.START_CLIENT_TICK.register(client -> Hitches.tickStarts());
@@ -95,7 +98,7 @@ public final class Retake implements ClientModInitializer {
     }
 
     static KeyMapping[] keys() {
-        return new KeyMapping[]{saveKey, rewindKey, savesKey, slowKey};
+        return new KeyMapping[]{saveKey, rewindKey, secondsKey, savesKey, slowKey};
     }
 
     private static void afterTick(Minecraft client) {
@@ -103,6 +106,7 @@ public final class Retake implements ClientModInitializer {
         WarmUp.tick(client);
         Timeline.tick(client);
         InitialJoin.tick(client);
+        Trail.tick(client);
     }
 
     /** Every frame and not every tick, because in slow motion the next one of those can be a whole second away. */
@@ -110,6 +114,7 @@ public final class Retake implements ClientModInitializer {
         if (Timeline.isFrozen() || Curtain.up() || Checker.active()) return;
         while (saveKey.consumeClick()) Timeline.requestSave(client);
         while (rewindKey.consumeClick()) rewindToLast();
+        while (secondsKey.consumeClick()) Trail.rewind(client);
         while (savesKey.consumeClick()) {
             if (client.gui.screen() == null) client.gui.setScreen(new SavesScreen(null));
         }

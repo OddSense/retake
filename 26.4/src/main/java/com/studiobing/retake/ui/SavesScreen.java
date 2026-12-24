@@ -8,6 +8,7 @@ import com.studiobing.retake.Retake;
 import com.studiobing.retake.Save;
 import com.studiobing.retake.Saves;
 import com.studiobing.retake.Settings;
+import com.studiobing.retake.SlowMotion;
 import org.jspecify.annotations.Nullable;
 
 import java.time.format.DateTimeFormatter;
@@ -17,6 +18,7 @@ import java.util.Locale;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.GuiPipeline;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.EditBox;
@@ -58,8 +60,10 @@ public final class SavesScreen extends Screen {
     private static final Identifier GRID_VIEW = Identifier.fromNamespaceAndPath(Retake.ID, "grid_view");
     private static final Identifier LIST_VIEW = Identifier.fromNamespaceAndPath(Retake.ID, "list_view");
     private static final int VIEW_BUTTON = 20;
-    private static final int SLIDER_W = 150;
+    private static final int SECONDS_W = 120;
+    private static final int SLOW_W = 150;
     private static final int CINEMATIC_W = 100;
+    private static final int QUICK_PLACE_W = 100;
     private static final int BUTTON_GAP = 4;
     private static final int MIN_DONE = 60;
     /** One row of buttons with the gap to the next. */
@@ -98,7 +102,8 @@ public final class SavesScreen extends Screen {
     private final @Nullable Screen parent;
     private Layout layout = Layout.grid();
     private @Nullable Button viewButton;
-    private boolean twoRows;
+    /** How many rows of settings there are above Done, if they don't all fit next to it. */
+    private int rowsAbove;
     private List<Save> saves = new ArrayList<>();
     /** The save that was clicked, which shows the Rewind button. */
     private @Nullable Save selected;
@@ -124,26 +129,68 @@ public final class SavesScreen extends Screen {
         saves = new ArrayList<>(Saves.list());
         java.util.Collections.reverse(saves);
         if (!saves.contains(selected)) selected = null;
-        int slowWidth = SLIDER_W + BUTTON_GAP + CINEMATIC_W, doneRoom = width - 20 - VIEW_BUTTON - BUTTON_GAP;
-        // In a narrow window there's no room for slow motion next to Done, so it goes above.
-        twoRows = doneRoom - slowWidth - BUTTON_GAP < MIN_DONE;
-        // Done is only as wide as usual if the window has room for it.
-        int doneWidth = Math.min(200, twoRows ? doneRoom : doneRoom - slowWidth - BUTTON_GAP);
-        int doneRow = doneWidth + BUTTON_GAP + VIEW_BUTTON;
-        int slowX = (width - slowWidth - (twoRows ? 0 : BUTTON_GAP + doneRow)) / 2, slowY = height - (twoRows ? 28 + ROW : 28);
-        int doneX = twoRows ? (width - doneRow) / 2 : slowX + slowWidth + BUTTON_GAP;
-        addRenderableWidget(new TickRateSlider(slowX, slowY, SLIDER_W, 20));
-        addRenderableWidget(CycleButton.builder(Cinematic::title, Settings.cinematic()).withValues(Cinematic.values())
-                .create(slowX + SLIDER_W + BUTTON_GAP, slowY, CINEMATIC_W, 20, Component.translatable("retake.saves.cinematic"),
-                        (button, what) -> {
+        List<AbstractWidget> settings = List.of(
+                new NumberSlider(0, 0, SECONDS_W, 20, "retake.saves.rewind_seconds", Settings.SHORTEST_REWIND, Settings.LONGEST_REWIND,
+                        Settings.rewindSeconds(), Settings::setRewindSeconds),
+                new NumberSlider(0, 0, SLOW_W, 20, "retake.saves.slow_motion", SlowMotion.SLOWEST, SlowMotion.FASTEST,
+                        Settings.slowTickRate(), Settings::setSlowTickRate),
+                CycleButton.builder(Cinematic::title, Settings.cinematic()).withValues(Cinematic.values())
+                        .create(0, 0, CINEMATIC_W, 20, Component.translatable("retake.saves.cinematic"), (button, what) -> {
                             Settings.setCinematic(what);
                             CinematicCursor.prepare(minecraft);
-                        }));
+                        }),
+                CycleButton.onOffBuilder(Settings.quickPlace())
+                        .create(0, 0, QUICK_PLACE_W, 20, Component.translatable("retake.saves.quick_place"), (button, on) -> Settings.setQuickPlace(on)));
+        int doneRoom = width - 20 - VIEW_BUTTON - BUTTON_GAP, settingsWidth = rowWidth(settings);
+        List<List<AbstractWidget>> rows = doneRoom - settingsWidth - BUTTON_GAP < MIN_DONE ? evenRows(settings, width - 20) : List.of();
+        rowsAbove = rows.size();
+        // Done is only as wide as usual if the window has room for it.
+        int doneWidth = Math.min(200, rows.isEmpty() ? doneRoom - settingsWidth - BUTTON_GAP : doneRoom);
+        int doneX = (width - doneWidth - BUTTON_GAP - VIEW_BUTTON - (rows.isEmpty() ? settingsWidth + BUTTON_GAP : 0)) / 2;
+        if (rows.isEmpty()) doneX = place(settings, doneX, height - 28);
+        for (int i = 0; i < rowsAbove; i++) place(rows.get(i), (width - rowWidth(rows.get(i))) / 2, height - 28 - (rowsAbove - i) * ROW);
+        settings.forEach(this::addRenderableWidget);
         viewButton = addRenderableWidget(Button.builder(Component.empty(), b -> switchView())
                 .bounds(doneX + doneWidth + BUTTON_GAP, height - 28, VIEW_BUTTON, VIEW_BUTTON).build());
         useLayout();
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
                 .bounds(doneX, height - 28, doneWidth, 20).build());
+    }
+
+    /** No more rows than it takes, but not one that's full and one with a single button either. */
+    private static List<List<AbstractWidget>> evenRows(List<AbstractWidget> all, int room) {
+        List<List<AbstractWidget>> rows = rows(all, room);
+        for (int less = room - 1; less > 0; less--) {
+            List<List<AbstractWidget>> narrower = rows(all, less);
+            if (narrower.size() > rows.size()) break;
+            rows = narrower;
+        }
+        return rows;
+    }
+
+    /** As many as fit next to each other, and the rest below. */
+    private static List<List<AbstractWidget>> rows(List<AbstractWidget> all, int room) {
+        List<List<AbstractWidget>> rows = new ArrayList<>();
+        for (AbstractWidget one : all) {
+            if (rows.isEmpty() || rowWidth(rows.getLast()) + BUTTON_GAP + one.getWidth() > room) rows.add(new ArrayList<>());
+            rows.getLast().add(one);
+        }
+        return rows;
+    }
+
+    private static int rowWidth(List<AbstractWidget> row) {
+        int width = -BUTTON_GAP;
+        for (AbstractWidget one : row) width += BUTTON_GAP + one.getWidth();
+        return width;
+    }
+
+    /** Returns where the next thing after them goes. */
+    private static int place(List<AbstractWidget> row, int x, int y) {
+        for (AbstractWidget one : row) {
+            one.setPosition(x, y);
+            x += one.getWidth() + BUTTON_GAP;
+        }
+        return x;
     }
 
     /** A save made right before this opened is only finished now, and can push out an old one. */
@@ -179,7 +226,7 @@ public final class SavesScreen extends Screen {
     }
 
     private int bottom() {
-        return height - (twoRows ? 36 + ROW : 36);
+        return height - 36 - rowsAbove * ROW;
     }
 
     private void load(Save save) {

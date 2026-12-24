@@ -195,3 +195,10 @@ accessible field net/minecraft/server/world/ServerChunkManager ticketManager Lne
 accessible field net/minecraft/server/world/ChunkTicketManager tickets Lit/unimi/dsi/fastutil/longs/Long2ObjectOpenHashMap;
 accessible class net/minecraft/world/chunk/PalettedContainer$Data
 accessible field net/minecraft/world/chunk/PalettedContainer data Lnet/minecraft/world/chunk/PalettedContainer$Data;
+
+# ---- placing blocks right when you click
+accessible method net/minecraft/client/MinecraftClient doItemUse ()V
+accessible field net/minecraft/client/network/ClientPlayerEntity lastYawClient F
+accessible field net/minecraft/client/network/ClientPlayerEntity lastPitchClient F
+accessible method net/minecraft/item/BlockItem getPlacementState (Lnet/minecraft/item/ItemPlacementContext;)Lnet/minecraft/block/BlockState;
+accessible method net/minecraft/item/Item raycast (Lnet/minecraft/world/World;Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/world/RaycastContext$FluidHandling;)Lnet/minecraft/util/hit/BlockHitResult;

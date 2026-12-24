@@ -26,6 +26,8 @@ import net.minecraft.world.level.Level;
  */
 public final class Save {
     public final int number;
+    /** Made by itself every second or so, to go back a number of seconds (see {@link Trail}). Not in the menu, and never stored. */
+    public final boolean quiet;
     /** Copy-on-write journals, one per world. Server worlds are added on the server thread, the drawn world on ours. */
     public final Map<Level, WorldJournal> journals = new ConcurrentHashMap<>();
 
@@ -47,6 +49,18 @@ public final class Save {
     volatile @Nullable Double clock;
     /** How far the game was behind at the save, from the one before it. */
     long behind;
+    /** The same clock again, in ticks. It stops while the game is paused, and a rewind sets it back too. */
+    double at;
+    /** For how many milliseconds the game stood still while your half was taken, and when that really began and ended. For the cutter. */
+    long stood, realNanos, resumedNanos;
+    /** How long the world stood still for it. */
+    volatile long worldNanos;
+    /** Whether the cutter knows about it. */
+    boolean noted;
+    /** The save that came before it, for as long as that one is there. */
+    private @Nullable Save before;
+    /** It's deleted, or was too long ago. */
+    private volatile boolean released;
     /** Real-world date and time of the save, for the menu. */
     public LocalDateTime madeAt = LocalDateTime.now();
     public String dimension = "";
@@ -85,7 +99,28 @@ public final class Save {
     public int thumbWidth, thumbHeight;
 
     public Save(int number) {
+        this(number, false);
+    }
+
+    Save(int number, boolean quiet) {
         this.number = number;
+        this.quiet = quiet;
+    }
+
+    void comesAfter(@Nullable Save save) {
+        before = save;
+    }
+
+    /** The one before it that's still there. */
+    @Nullable Save before() {
+        while (before != null && before.released) before = before.before;
+        return before;
+    }
+
+    /** For the log. */
+    @Override
+    public String toString() {
+        return quiet ? "a quiet save" : "save " + number;
     }
 
     /** Whether there's any way back to it: the running game's own copy, or the one in the world's folder. */
@@ -102,6 +137,7 @@ public final class Save {
     }
 
     void release() {
+        released = true;
         if (thumbnail != null) {
             thumbnail.close();
             thumbnail = null;

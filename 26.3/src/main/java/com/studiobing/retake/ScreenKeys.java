@@ -45,6 +45,8 @@ public final class ScreenKeys {
         boolean ours = screen instanceof SavesScreen || screen instanceof ConfirmScreen;
         if (key == Retake.rewindKey) {
             Retake.rewindToLast();
+        } else if (key == Retake.secondsKey) {
+            Trail.rewind(client);
         } else if (key == Retake.saveKey) {
             // A save would show the menu of saves in its own picture.
             if (!ours) Timeline.requestSave(client);

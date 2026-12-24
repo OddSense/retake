@@ -35,14 +35,14 @@ public class DryWorld {
         Stopwatches watches = st.computeIfAbsent(Stopwatches.TYPE); set(MinecraftServer.class, server, "stopwatches", watches); Identifier run = Identifier.withDefaultNamespace("run"), other = Identifier.withDefaultNamespace("other"); watches.add(run, new Stopwatch(Stopwatches.currentTime() - 5000, 1000));
         List<SavedData> states = Access.persistentStates(st); check("finds the shared data (" + states.size() + ")", states.size() == 6);
         Constructor<SharedStates> k = SharedStates.class.getDeclaredConstructor(MinecraftServer.class); k.setAccessible(true); SharedStates memory = k.newInstance(server);
-        Method read = SharedStates.class.getDeclaredMethod("onStateRead", SavedDataStorage.class, SavedDataType.class, SavedData.class); read.setAccessible(true);
+        Method read = SharedStates.class.getDeclaredMethod("onStateRead", SavedDataStorage.class, SavedDataType.class, SavedData.class, Object.class); read.setAccessible(true);
         Method back = SharedStates.class.getDeclaredMethod("restore", Copier.Restore.class); back.setAccessible(true);
         Copier.Capture cap = new Copier.Capture(); List<Copier.Node> nodes = states.stream().map(cap::root).toList(); long savedAt = Stopwatches.currentTime(), ran = watches.get(run).elapsedMilliseconds(savedAt);
         for (int round = 0; round < 3; round++) {
             List<Long> rolls = new ArrayList<>(); 
             w.setRaining(false); w.setRainTime(1); rolls.add(seq.get(zombie, 9).nextLong()); rolls.add(seq.get(Identifier.withDefaultNamespace("new"), 9).nextLong()); timers.remove("a"); timers.schedule("c", 3, new FunctionCallback(Identifier.withDefaultNamespace("c"))); rules.set(GameRules.KEEP_INVENTORY, false, null);
             Thread.sleep(25); watches.update(run, x -> new Stopwatch(Stopwatches.currentTime())); if (round == 1) watches.remove(run); watches.add(other, new Stopwatch(0));
-            read.invoke(memory, st, WanderingTraderData.TYPE, null); st.computeIfAbsent(WanderingTraderData.TYPE);
+            read.invoke(memory, st, WanderingTraderData.TYPE, null, null); st.computeIfAbsent(WanderingTraderData.TYPE);
             Copier.Restore r = new Copier.Restore(); back.invoke(memory, r); for (Copier.Node n : nodes) r.root(n);
             Copier.Diff d = new Copier.Diff(50); Copier.Capture now = new Copier.Capture(); for (int i = 0; i < nodes.size(); i++) d.compare(states.get(i).getClass().getSimpleName(), nodes.get(i), now.root(states.get(i)));
             check("round " + round + ": everything the same again " + d.lines, d.lines.isEmpty() && d.compared > 5);

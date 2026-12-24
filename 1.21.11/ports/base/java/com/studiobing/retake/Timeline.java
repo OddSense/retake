@@ -2,12 +2,15 @@ package com.studiobing.retake;
 
 import com.studiobing.retake.state.Access;
 import com.studiobing.retake.state.ClientState;
+import com.studiobing.retake.state.Journals;
 import com.studiobing.retake.state.KeepLoaded;
 import com.studiobing.retake.state.ServerState;
 import com.studiobing.retake.state.SoundNotes;
 import com.studiobing.retake.state.SoundState;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.server.IntegratedServer;
 import net.minecraft.network.Connection;
@@ -26,6 +29,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 /**
  * Saving, rewinding and resuming, and the freeze in between.
@@ -42,6 +47,9 @@ import java.util.Queue;
  * last picture from before the rewind stays up while changed chunks are redrawn out of sight, then the game carries on
  * from the saved frame. So the jump is one clean cut. Holding the rewind key down holds the saved frame
  * until the key is let go.
+ *
+ * <p>Next to the saves you make there are quiet ones the game makes by itself, for going back a number of seconds. They
+ * go through all of this just the same, see {@link Trail}.
  */
 public final class Timeline {
     /** Our marker pings carry this in their top bits, the rest is the save's number. */
@@ -55,7 +63,7 @@ public final class Timeline {
     public static boolean clientFrozen;
 
     /** A save the server should take at the end of its next tick. */
-    static volatile @Nullable Save requested;
+    private static final AtomicReference<@Nullable Save> requested = new AtomicReference<>();
     /** The server has taken this save; waiting for its marker to reach your game. */
     static volatile @Nullable Save awaitingClient;
     /** The server is recording your game's messages for this save until the return marker arrives. */
@@ -87,6 +95,9 @@ public final class Timeline {
     private static boolean crossing;
     private static boolean checking;
 
+    /** Half a frame of a video with 60 a second. */
+    private static final long NOTICED_MILLIS = 8;
+
     // ================================================================ saving
 
     static void requestSave(Minecraft client) {
@@ -96,11 +107,21 @@ public final class Timeline {
         requestSave(client, false);
     }
 
+    /** A save nobody asked for, so it only happens if nothing else is going on. */
+    static void requestQuiet(Minecraft client) {
+        if (inProgress() == null && canSave(client)) requested.compareAndSet(null, new Save(Trail.nextNumber(), true));
+    }
+
+    private static boolean canSave(Minecraft client) {
+        return client.getSingleplayerServer() != null && client.level != null && client.player != null && !client.player.isDeadOrDying();
+    }
+
     /** Returns false if no save can be made right now. */
     static boolean requestSave(Minecraft client, boolean initial) {
-        if (client.getSingleplayerServer() == null || client.level == null || client.player == null || client.player.isDeadOrDying()) return false;
-        if (inProgress() != null) return false;
-        requested = initial ? Saves.createInitial() : Saves.create();
+        Save now = inProgress();
+        // A quiet save doesn't get in the way. If it hasn't begun yet this one takes its place, and otherwise its turn is next.
+        if (!canSave(client) || now != null && !now.quiet) return false;
+        requested.set(initial ? Saves.createInitial() : Saves.create());
         return true;
     }
 
@@ -110,7 +131,7 @@ public final class Timeline {
     /** The save that's being made right now. */
     static @Nullable Save inProgress() {
         // In this order, which is the one a save goes through them in, or one that's moving on could be missed.
-        Save save = requested;
+        Save save = requested.get();
         if (save == null) save = awaitingClient;
         return save != null ? save : recording;
     }
@@ -124,33 +145,54 @@ public final class Timeline {
     static void remember(Save save) {
         if (awaitingClient != null || recording != null) return;
         save.reopened = true;
-        requested = save;
+        requested.set(save);
     }
 
     /** Server thread, end of a tick. */
     public static void onServerTickEnd(IntegratedServer server) {
         if (!serverFrozen) KeepLoaded.tick(server);
-        Save save = requested;
-        if (save == null || serverFrozen) return;
+        Save save = requested.get();
+        // One at a time: a quiet one may still be on its way to your game.
+        if (save == null || serverFrozen || awaitingClient != null || recording != null) return;
+        if (save.quiet && !settled(server)) {
+            requested.compareAndSet(save, null);
+            return;
+        }
+        long start = System.nanoTime();
         save.serverNanos = Util.getNanos();
         save.serverTickDelayNanos = Access.tickStartTimeNanos(server) - save.serverNanos;
         if (!save.reopened) save.madeAt = LocalDateTime.now();
         save.server = ServerState.capture(server, save);
-        if (!save.reopened) {
-            ServerPlayer you = server.getPlayerList().getPlayer(Minecraft.getInstance().getUser().getProfileId());
+        save.worldNanos = System.nanoTime() - start;
+        Tidy.world(save.server.takeCopies());
+        if (!save.reopened && !save.quiet) {
+            ServerPlayer you = you(server);
             save.openScreen = you == null ? null : OpenScreen.onServer(you);
         }
         Saves.active.add(save);
+        Journals.started();
         awaitingClient = save;
         recording = save;
-        // Only now, so there's never a moment where this looks like no save is being made.
-        requested = null;
+        // Only now, so there's never a moment where this looks like no save is being made. Another one may be next already.
+        requested.compareAndSet(save, null);
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             p.connection.send(new ClientboundPingPacket(PING_MARK | save.number));
             Access.flush(p.connection);
         }
+        if (save.quiet) return;
         if (!checking && !save.reopened) StoredSaves.queue(server, save);
-        Retake.LOG.info("Save {}: the world stood still for {} ms", save.number, SlowMotion.realMillisSince(save.serverNanos));
+        Retake.LOG.info("Save {}: the world stood still for {} ms", save.number, (System.nanoTime() - start) / 1_000_000);
+    }
+
+    private static @Nullable ServerPlayer you(IntegratedServer server) {
+        return server.getPlayerList().getPlayer(Minecraft.getInstance().getUser().getProfileId());
+    }
+
+    /** Server thread: whether you're alive, and in the world you see. It takes your game a moment to follow you through a portal. */
+    private static boolean settled(IntegratedServer server) {
+        ServerPlayer you = you(server);
+        ClientLevel seen = Minecraft.getInstance().level;
+        return you != null && !you.isDeadOrDying() && !you.isRemoved() && seen != null && you.level().dimension() == seen.dimension();
     }
 
     /** Server thread: a packet from your game is about to be handled. */
@@ -167,11 +209,33 @@ public final class Timeline {
         save.toServer.add(new Save.Pending(listener, packet));
     }
 
-    /** A rewind asked for mid-frame; it happens at the start of the next frame, where saves are taken too. */
-    private static @Nullable Save pendingRewind;
+    /**
+     * A rewind asked for mid-frame; it happens at the start of the next frame, where saves are taken too.
+     *
+     * @param target asked for only then, because a quiet save can be let go of until the last moment
+     * @param key    holds the saved frame for as long as it's down
+     */
+    private record Wish(Supplier<@Nullable Save> target, KeyMapping key, long since) {
+    }
+
+    private static @Nullable Wish wish;
+    /** The key that holds the saved frame of the last rewind. */
+    private static @Nullable KeyMapping holding;
+    /** A save that's being made is finished before the rewind, which takes a frame or two. This is for when something's wrong. */
+    private static final long MAX_WAIT_FOR_SAVE_NANOS = 250_000_000;
 
     static void requestRewind(Save save) {
-        pendingRewind = save;
+        requestRewind(() -> save, Retake.rewindKey);
+    }
+
+    static void requestRewind(Supplier<@Nullable Save> target, KeyMapping key) {
+        wish = new Wish(target, key, System.nanoTime());
+    }
+
+    /** Whether a save is being made that somebody still wants after the rewind. */
+    private static boolean savingFirst(Wish wish) {
+        Save now = inProgress();
+        return now != null && !now.quiet && System.nanoTime() - wish.since < MAX_WAIT_FOR_SAVE_NANOS;
     }
 
     public static boolean isPongMarker(ServerboundPongPacket packet) {
@@ -180,10 +244,13 @@ public final class Timeline {
 
     /** Render thread, start of every frame. */
     static void onFrameStart(Minecraft client) {
-        if (pendingRewind != null) {
-            Save target = pendingRewind;
-            pendingRewind = null;
-            if (!Saves.all.contains(target)) {
+        if (wish != null && !savingFirst(wish)) {
+            Save target = wish.target.get();
+            holding = wish.key;
+            wish = null;
+            if (target == null) {
+                Retake.LOG.info("There's nothing to go back to yet");
+            } else if (!target.quiet && !Saves.all.contains(target)) {
                 Retake.LOG.warn("Save {} was deleted before the rewind", target.number);
             } else if (target.complete()) {
                 rewind(client, target, false);
@@ -219,13 +286,15 @@ public final class Timeline {
 
     private static void captureClient(Minecraft client, Save save, List<Save.Pending> before) {
         // The game's clock counts in milliseconds, and the notes have to say exactly what it did.
-        long start = Util.getMillis();
+        long start = Util.getMillis(), startNanos = System.nanoTime();
         save.clientNanos = start * 1_000_000;
+        save.realNanos = SlowMotion.real(save.clientNanos);
         // The world was copied a little earlier, but both go on from the same moment.
         save.serverTickDelayNanos += save.serverNanos - save.clientNanos;
         if (!save.reopened) save.clock = GameClock.read(client);
         else if (save.clock != null) GameClock.set(client, save.clock);
         save.behind = GameClock.behind();
+        save.at = GameClock.read(client);
         // First of all, because it's the one thing that goes on while the rest is being copied.
         SoundState sound = SoundState.mark(client);
         // A reopened save carries on from what the clock said back then.
@@ -235,20 +304,32 @@ public final class Timeline {
         save.client = ClientState.capture(client, save, sound);
         save.client.savedMillis = start;
         save.frameTimer = new FrameTimer(client.getDeltaTracker());
-        if (!save.reopened) {
+        if (!save.reopened && !save.quiet) {
             save.heldKeys = HeldKeys.now(client);
             save.openScreen = OpenScreen.onClient(client, save.openScreen);
             save.sounds = SoundNotes.of(client, sound);
         }
         save.dimension = client.level.dimension().identifier().getPath();
-        if (!save.reopened) Thumbnails.take(client, save);
+        if (!save.reopened && !save.quiet) Thumbnails.take(client, save);
         awaitingClient = null;
         ClientPacketListener handler = client.getConnection();
         if (handler != null) handler.send(new ServerboundPongPacket(PONG_MARK | save.number));
-        Saves.finished(save);
-        if (!save.reopened) {
-            long stood = standStill(client, save, Util.getMillis() - start);
-            if (!checking) TakeLog.saved(save, save.clientNanos, stood);
+        if (!save.quiet) Saves.finished(save);
+        Trail.add(save);
+        Tidy.game(save.client.takeCopies());
+        long took = Util.getMillis() - start;
+        // The game doesn't notice a quiet save, it just runs on. Standing still would cost a bit of every turn of the mouse.
+        if (!save.reopened && (!save.quiet || took >= NOTICED_MILLIS)) {
+            save.stood = standStill(client, save, took);
+            save.resumedNanos = SlowMotion.real(save.clientNanos + save.stood * 1_000_000);
+            // Nearly no quiet save is ever gone back to. The cutter hears of one once it is, or if it left a gap.
+            if (!checking && (!save.quiet || save.stood > 0)) TakeLog.saved(save);
+        }
+        // The cutter knows when it was really made, long ago.
+        if (save.reopened) save.noted = true;
+        if (save.quiet) {
+            Trail.Cost.add(System.nanoTime() - startNanos, save.worldNanos);
+            return;
         }
         Retake.LOG.info("Save {}: the picture stood still for {} ms ({})", save.number, SlowMotion.realMillisSince(save.clientNanos), ClientState.TIMING.finish("picture and notes"));
         Hitches.watch("Save " + save.number);
@@ -299,6 +380,10 @@ public final class Timeline {
         client.getSoundManager().pauseAllExcept();
         // Let the server finish the tick it may be in the middle of.
         server.submit(() -> { }).join();
+        dropUnfinished();
+        // Before anything is put back, or every quiet save from the take that's thrown away would write down all of it.
+        Trail.goBackTo(save);
+        Tidy.finish();
 
         server.submit(() -> {
             StoredSaves.beforeRewind();
@@ -312,18 +397,38 @@ public final class Timeline {
 
         long worldBack = Util.getNanos();
         redraws = save.client.restore(client, save);
-        if (inScreen) Access.catchUp(client, Retake.rewindKey);
-        Retake.LOG.info("Rewind to save {}: world {} ms ({}), screen {} ms ({})", save.number,
+        if (inScreen) Access.catchUp(client, holding());
+        Retake.LOG.info("Rewind to {}: world {} ms ({}), screen {} ms ({})", save,
                 SlowMotion.realMillisSince(rewindStart) - SlowMotion.realMillisSince(worldBack), ServerState.TIMING, SlowMotion.realMillisSince(worldBack), ClientState.TIMING);
         RealClock.shift(client, Util.getMillis() - save.client.savedMillis);
         RealClock.holdPatterns(save.patternClock);
         save.frameTimer.freezeOn(client.getDeltaTracker());
         Access.setPaused(client, true);
-        Saves.rewoundTo(save);
+        // Going back a few seconds doesn't change which save the rewind key goes back to.
+        if (!save.quiet && holding() == Retake.rewindKey) Saves.rewoundTo(save);
         frozenAt = save;
         resumeWaitFrames = -1;
         if (!freeze) resume(client);
         return true;
+    }
+
+    /**
+     * A save your game hasn't copied its half of yet never gets it: the message it was waiting for is thrown away by the
+     * rewind. It would look like one is being made from then on, and no other one ever would be.
+     */
+    private static void dropUnfinished() {
+        for (Save save : new Save[]{awaitingClient, recording}) {
+            if (save == null) continue;
+            Saves.active.remove(save);
+            save.release();
+        }
+        awaitingClient = null;
+        recording = null;
+    }
+
+    /** The key that holds the saved frame. Rewinding from the menu goes by the rewind key too. */
+    private static KeyMapping holding() {
+        return holding == null ? Retake.rewindKey : holding;
     }
 
     /** A server that crashed or is closing never answers, and waiting for it would hang the game. */
@@ -357,19 +462,19 @@ public final class Timeline {
                 long now = Util.getMillis();
                 // Going on is a matter of the right moment, and the next one is never further away than a frame or two.
                 long clock = save.client.savedMillis + GameClock.wholeSteps(now - save.client.savedMillis);
-                boolean held = !checking && Access.reallyPressed(Retake.rewindKey);
+                boolean held = !checking && Access.reallyPressed(holding());
                 if (!held && clock <= lastFrozenFrame) {
                     lastFrozenFrame = now;
                     return;
                 }
-                if (client.screen != null) Access.catchUp(client, Retake.rewindKey);
+                if (client.screen != null) Access.catchUp(client, holding());
                 if (!showing) shownNanos = Util.getNanos();
                 if (held) {
                     showing = true;
                     lastFrozenFrame = now;
                     return;
                 }
-                if (!showing) Retake.LOG.info("Rewind to save {}: carried on after {} ms, {}", save.number, SlowMotion.realMillisSince(rewindStart), redraws ? "with chunks drawn again" : "nothing to draw again");
+                if (!showing) Retake.LOG.info("Rewind to {}: carried on after {} ms, {}", save, SlowMotion.realMillisSince(rewindStart), redraws ? "with chunks drawn again" : "nothing to draw again");
                 showing = false;
                 resumeWaitFrames = -1;
                 finishResume(client, save, clock);
@@ -436,7 +541,7 @@ public final class Timeline {
         clientFrozen = false;
         frozenAt = null;
         SoundState.release(client);
-        Hitches.watch("Rewind to save " + save.number);
+        Hitches.watch("Rewind to " + save);
         if (!checking) TakeLog.rewound(save, rewindStart, shownNanos, Util.getNanos(), clock * 1_000_000);
         if (checking) Checker.afterResume(client, save);
     }
@@ -452,17 +557,19 @@ public final class Timeline {
     /** Leaving the world: drop everything. */
     static void reset() {
         RealClock.reset();
-        requested = null;
+        requested.set(null);
         awaitingClient = null;
         recording = null;
         saveNext = false;
-        pendingRewind = null;
+        wish = null;
         frozenAt = null;
         clientFrozen = false;
         serverFrozen = false;
         showing = false;
         resumeWaitFrames = -1;
         GameClock.setBehind(0);
+        Trail.clear();
+        Tidy.forget();
     }
 
 }

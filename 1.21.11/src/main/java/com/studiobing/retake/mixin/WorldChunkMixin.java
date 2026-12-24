@@ -22,7 +22,7 @@ import java.util.function.Consumer;
 public abstract class WorldChunkMixin {
     @Inject(method = "setBlockState", at = @At("HEAD"))
     private void retake$block(BlockPos pos, BlockState state, int flags, CallbackInfoReturnable<BlockState> cir) {
-        Journals.beforeBlockChange((WorldChunk) (Object) this, pos);
+        Journals.beforeBlockChange((WorldChunk) (Object) this, pos, state);
     }
 
     @Inject(method = "setBlockEntity", at = @At("HEAD"))

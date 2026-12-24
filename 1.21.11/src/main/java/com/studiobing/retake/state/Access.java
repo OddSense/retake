@@ -24,6 +24,13 @@ import net.minecraft.screen.ScreenHandlerType;
 import net.minecraft.screen.ScreenHandler;
 import net.minecraft.util.Identifier;
 import net.minecraft.item.ItemGroup;
+import net.minecraft.entity.player.PlayerEntity;
+import net.minecraft.world.RaycastContext;
+import net.minecraft.util.hit.BlockHitResult;
+import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
+import net.minecraft.item.ItemPlacementContext;
+import net.minecraft.item.Item;
+import net.minecraft.item.BlockItem;
 import net.minecraft.client.gui.screen.ChatScreen;
 import net.minecraft.client.gui.screen.ingame.BookScreen;
 import net.minecraft.client.gui.screen.ingame.CreativeInventoryScreen;
@@ -427,6 +434,56 @@ public final class Access {
         if (key.boundKey.getCategory() == InputUtil.Type.KEYSYM) {
             key.pressed = InputUtil.isKeyPressed(client.getWindow(), key.boundKey.getCode());
         }
+    }
+
+    // ---- placing blocks
+
+    public static boolean boundTo(KeyBinding key, InputUtil.Key button) {
+        return key.boundKey.equals(button);
+    }
+
+    /** How often a key was pressed since the last tick. */
+    public static int presses(KeyBinding key) {
+        return key.timesPressed;
+    }
+
+    public static void forgetPresses(KeyBinding key) {
+        key.timesPressed = 0;
+    }
+
+    /** Looks up what's in the crosshair again, for the picture that's on screen. */
+    public static void aim(MinecraftClient client) {
+        client.gameRenderer.updateCrosshairTarget(client.getRenderTickCounter().getTickProgress(true));
+    }
+
+    /** What the game does for a right-click, for what's in the crosshair. */
+    public static void use(MinecraftClient client) {
+        client.doItemUse();
+    }
+
+    /**
+     * Tells the world where you look, which it only hears once a tick otherwise. Stairs and the like go by that, and
+     * would turn around after a moment.
+     */
+    public static void tellView(ClientPlayerEntity player) {
+        float yaw = player.getYaw(), pitch = player.getPitch();
+        if (yaw == player.lastYawClient && pitch == player.lastPitchClient) return;
+        player.networkHandler.sendPacket(new PlayerMoveC2SPacket.LookAndOnGround(yaw, pitch, player.isOnGround(), player.horizontalCollision));
+        player.lastYawClient = yaw;
+        player.lastPitchClient = pitch;
+    }
+
+    /** Whether the block can go there. Nothing is placed. */
+    public static boolean fits(BlockItem block, ItemPlacementContext spot) {
+        if (!spot.canPlace()) return false;
+        ItemPlacementContext last = block.getPlacementContext(spot);
+        return last != null && block.getPlacementState(last) != null;
+    }
+
+    /** Where a lily pad would go. */
+    public static BlockHitResult onWater(World world, PlayerEntity player) {
+        BlockHitResult water = Item.raycast(world, player, RaycastContext.FluidHandling.SOURCE_ONLY);
+        return water.withBlockPos(water.getBlockPos().up());
     }
 
     // ---- screens and the cursor

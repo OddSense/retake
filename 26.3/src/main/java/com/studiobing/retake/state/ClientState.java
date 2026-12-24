@@ -54,6 +54,8 @@ public final class ClientState {
     /** Every captured object, with a name for the checker's report. */
     final List<Root> roots = new ArrayList<>();
     final Map<Object, Set<Object>> skips = new IdentityHashMap<>();
+    /** Everything that was copied, for as long as {@link #takeCopies} hasn't asked for it. */
+    private List<Copier.Node> copied = new ArrayList<>();
     private SoundState sound;
     private LocalPlayer player;
     private Entity cameraEntity;
@@ -81,6 +83,7 @@ public final class ClientState {
         TIMING.start();
         WorldJournal wj = new WorldJournal(world, true);
         save.journals.put(world, wj);
+        Journals.started();
 
         // Which chunk objects your game has, and every block entity in them.
         Object map = Access.chunkMap(world.getChunkSource());
@@ -93,7 +96,7 @@ public final class ClientState {
             loaded.add(chunk);
         }
         TIMING.lap("chunks");
-        Journals.copyBlockEntities(wj, loaded);
+        s.copied.addAll(Journals.copyBlockEntities(wj, loaded));
         TIMING.lap("block entities");
         wj.centerX = Access.mapCenterX(map);
         wj.centerZ = Access.mapCenterZ(map);
@@ -102,6 +105,7 @@ public final class ClientState {
         List<Entity> entities = new ArrayList<>();
         for (Entity e : world.entitiesForRendering()) entities.add(e);
         Copier.Node[] nodes = Together.capture(entities, false);
+        s.copied.addAll(List.of(nodes));
         for (int i = 0; i < nodes.length; i++) {
             Entity e = entities.get(i);
             wj.clientEntities.add(new WorldJournal.EntityRecord(e, e.getUUID(), nodes[i], null));
@@ -134,6 +138,7 @@ public final class ClientState {
             s.cursorY = Access.cursorY(client.mouseHandler);
         }
         s.copyAll();
+        for (Root r : s.roots) s.copied.add(r.node);
         TIMING.lap("everything else, slowest " + slowest);
         s.sound = sound;
         sound.copy(client, new Copier.Capture(1024));
@@ -158,6 +163,13 @@ public final class ClientState {
         }
         TIMING.lap("fading chunks");
         return s;
+    }
+
+    /** Hands out every copy in here, once. */
+    public List<Copier.Node> takeCopies() {
+        List<Copier.Node> all = copied;
+        copied = List.of();
+        return all;
     }
 
     /** What the last save or rewind spent its time on. */

@@ -54,6 +54,8 @@ public final class ServerState {
     private int ticksUntilAutosave;
     private int nextEntityId;
     private long luck;
+    /** Everything that was copied, for as long as {@link #takeCopies} hasn't asked for it. */
+    private List<Copier.Node> copies = new ArrayList<>();
 
     /** One captured object with a name for the checker's report. */
     public record Snapshot(String name, Copier.Node node, Object target, @Nullable Set<Object> skip) {
@@ -97,7 +99,19 @@ public final class ServerState {
         }
         s.addServerRoots(server, capture, s.roots);
         lastSize = capture.nodeCount();
+        for (Snapshot r : s.roots) s.copies.add(r.node);
+        for (PlayerSnap p : s.players.values()) {
+            s.copies.add(p.node);
+            s.copies.add(p.handler);
+        }
         return s;
+    }
+
+    /** Hands out every copy in here, once. */
+    public List<Copier.Node> takeCopies() {
+        List<Copier.Node> all = copies;
+        copies = List.of();
+        return all;
     }
 
     private void captureWorld(ServerLevel world, WorldJournal wj, Copier.Capture capture) {
@@ -117,7 +131,7 @@ public final class ServerState {
         Order.capture(world, wj);
         // Block entities can change without telling anyone (a chest's viewer count, a ticking furnace), so all of them
         // are copied now rather than when they change.
-        Journals.copyBlockEntities(wj, chunks);
+        copies.addAll(Journals.copyBlockEntities(wj, chunks));
         Map<Integer, Object> trackers = Access.trackers(manager);
         List<Entity> entities = new ArrayList<>();
         List<Object> tracked = new ArrayList<>();
@@ -138,6 +152,7 @@ public final class ServerState {
         List<Object> all = new ArrayList<>(entities);
         all.addAll(tracked);
         Copier.Node[] nodes = Together.capture(all, false);
+        copies.addAll(List.of(nodes));
         int t = entities.size();
         for (int i = 0; i < entities.size(); i++) {
             Entity e = entities.get(i);
@@ -168,11 +183,11 @@ public final class ServerState {
     }
 
     static WorldJournal.Ticks captureTicks(LevelChunk chunk) {
-        List<ScheduledTick<Block>> blocks = new ArrayList<>();
-        List<ScheduledTick<Fluid>> fluids = new ArrayList<>();
-        if (chunk.getBlockTicks() instanceof LevelChunkTicks<Block> b) b.getAll().forEach(blocks::add);
-        if (chunk.getFluidTicks() instanceof LevelChunkTicks<Fluid> f) f.getAll().forEach(fluids::add);
-        return new WorldJournal.Ticks(blocks, fluids);
+        List<ScheduledTick<Block>> blocks = List.of();
+        List<ScheduledTick<Fluid>> fluids = List.of();
+        if (chunk.getBlockTicks() instanceof LevelChunkTicks<Block> b && b.count() > 0) blocks = b.getAll().toList();
+        if (chunk.getFluidTicks() instanceof LevelChunkTicks<Fluid> f && f.count() > 0) fluids = f.getAll().toList();
+        return blocks.isEmpty() && fluids.isEmpty() ? WorldJournal.Ticks.NONE : new WorldJournal.Ticks(blocks, fluids);
     }
 
     private static @Nullable LevelChunk loaded(ChunkHolder holder) {

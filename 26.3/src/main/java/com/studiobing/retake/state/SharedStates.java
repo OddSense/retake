@@ -25,19 +25,26 @@ public final class SharedStates {
         atSave = new HashMap<>(Access.states(storage));
     }
 
-    /** One was read for the first time ({@code state}), or is about to be made ({@code null}). */
-    void onStateRead(SavedDataStorage from, SavedDataType<?> type, @Nullable SavedData state) {
-        if (from == storage) note(atSave, since, type, state);
+    /**
+     * One was read for the first time ({@code state}), or is about to be made ({@code null}).
+     *
+     * @param copy of it, if another save already made one
+     * @return the copy for the next save
+     */
+    @Nullable Object onStateRead(SavedDataStorage from, SavedDataType<?> type, @Nullable SavedData state, @Nullable Object copy) {
+        return from == storage ? note(atSave, since, type, state, copy) : copy;
     }
 
     void restore(Copier.Restore restore) {
         putBack(storage, atSave, since, restore);
     }
 
-    static void note(Map<SavedDataType<?>, Optional<SavedData>> atSave, Map<SavedDataType<?>, Object> since,
-                     SavedDataType<?> type, @Nullable SavedData state) {
-        if (atSave.containsKey(type) || since.containsKey(type)) return;
-        since.put(type, state == null ? WorldJournal.NONE : new Copier.Capture().root(state));
+    static @Nullable Object note(Map<SavedDataType<?>, Optional<SavedData>> atSave, Map<SavedDataType<?>, Object> since,
+                                 SavedDataType<?> type, @Nullable SavedData state, @Nullable Object copy) {
+        if (atSave.containsKey(type) || since.containsKey(type)) return copy;
+        if (copy == null) copy = state == null ? WorldJournal.NONE : new Copier.Capture().root(state);
+        since.put(type, copy);
+        return copy;
     }
 
     /** Ones read since the save go back to how they were read, ones made since are gone. */

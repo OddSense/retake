@@ -51,6 +51,7 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.PacketListener;
 import net.minecraft.network.PacketProcessor;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
@@ -73,10 +74,15 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiRecord;
 import net.minecraft.world.entity.ai.village.poi.PoiSection;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.CreativeModeTab;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.RedstoneTorchBlock;
@@ -99,6 +105,7 @@ import net.minecraft.world.level.levelgen.WorldGenSettings;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.level.storage.SavedDataStorage;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.ticks.LevelTicks;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.sdl.SDLMouse;
@@ -430,6 +437,56 @@ public final class Access {
         if (key.key.getType() == InputConstants.Type.KEYBOARD) {
             key.isDown = InputConstants.isKeyDown(key.key.getValue());
         }
+    }
+
+    // ---- placing blocks
+
+    public static boolean boundTo(KeyMapping key, InputConstants.Key button) {
+        return key.key.equals(button);
+    }
+
+    /** How often a key was pressed since the last tick. */
+    public static int presses(KeyMapping key) {
+        return key.clickCount;
+    }
+
+    public static void forgetPresses(KeyMapping key) {
+        key.clickCount = 0;
+    }
+
+    /** Looks up what's in the crosshair again, for the picture that's on screen. */
+    public static void aim(Minecraft client) {
+        client.pick(client.getDeltaTracker().getGameTimeDeltaPartialTick(false));
+    }
+
+    /** What the game does for a right-click, for what's in the crosshair. */
+    public static void use(Minecraft client) {
+        client.startUseItem();
+    }
+
+    /**
+     * Tells the world where you look, which it only hears once a tick otherwise. Stairs and the like go by that, and
+     * would turn around after a moment.
+     */
+    public static void tellView(LocalPlayer player) {
+        float yaw = player.getYRot(), pitch = player.getXRot();
+        if (yaw == player.yRotLast && pitch == player.xRotLast) return;
+        player.connection.send(new ServerboundMovePlayerPacket.Rot(yaw, pitch, player.onGround(), player.horizontalCollision));
+        player.yRotLast = yaw;
+        player.xRotLast = pitch;
+    }
+
+    /** Whether the block can go there. Nothing is placed. */
+    public static boolean fits(BlockItem block, BlockPlaceContext spot) {
+        if (!spot.canPlace()) return false;
+        BlockPlaceContext last = block.updatePlacementContext(spot);
+        return last != null && block.getPlacementState(last) != null;
+    }
+
+    /** Where a lily pad would go. */
+    public static BlockHitResult onWater(Level world, Player player) {
+        BlockHitResult water = Item.getPlayerPOVHitResult(world, player, ClipContext.Fluid.SOURCE_ONLY);
+        return water.withPosition(water.getBlockPos().above());
     }
 
     // ---- screens and the cursor

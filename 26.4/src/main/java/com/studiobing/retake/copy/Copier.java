@@ -50,6 +50,8 @@ public final class Copier {
     /** One captured object. Subtypes hold that object's values. */
     public abstract static sealed class Node permits Obj, Coll, MapN, Arr, Atom, Thru {
         public final Object target;
+        /** Which copy {@link Thrift} kept for this one: itself, or the same one from an earlier save. */
+        @Nullable Node kept;
 
         Node(Object target) {
             this.target = target;
@@ -58,8 +60,8 @@ public final class Copier {
 
     public static final class Obj extends Node {
         final Layout layout;
-        final long[] prims;
-        final Object[] refs;
+        long[] prims;
+        Object[] refs;
 
         Obj(Object target, Layout layout) {
             super(target);
@@ -317,9 +319,13 @@ public final class Copier {
 
         Object value(Object v) {
             if (v == null) return null;
+            Rules.Kind kind = Rules.kind(v);
+            // Something shared, like the mob a goal belongs to, is always put back on its own. Only pointing at it is
+            // what lets Thrift see that the goal is still the same when the mob isn't.
+            if (kind == Rules.Kind.BOUNDARY) return v;
             Node existing = seen.get(v);
             if (existing != null) return existing;
-            return switch (Rules.kind(v)) {
+            return switch (kind) {
                 case OWNED -> build(v);
                 case THROUGH -> through(v);
                 default -> v;
@@ -432,6 +438,99 @@ public final class Copier {
             a.ref = ref;
             seen.put(o, a);
             return a;
+        }
+    }
+
+    // ---------------------------------------------------------------- sharing
+
+    /**
+     * Two saves made right after each other are nearly the same. This goes through a new copy and swaps every part that
+     * hasn't changed for the one from the save before, so a whole row of saves takes little more room than one. More
+     * than the room it's about the stutters: Java stops the game to move around whatever is new in memory.
+     *
+     * <p>Nothing in the game is looked at here, only copies. So this can be done by any thread, as long as it's always
+     * the same one and nobody puts a copy back meanwhile.
+     */
+    public static final class Thrift {
+        /** Stands in for something that's being looked at right now, further up. */
+        private static final Node BUSY = new Atom(null);
+        private static final Map<Object, Node> EMPTY = Map.of();
+        /** Every so often the list starts over, to forget things that are gone from the game. */
+        private static final int START_OVER = 20;
+        /**
+         * The newest copy of everything. The same list all the time, because it's as long as the game has things, and a new
+         * one for every save would keep Java's clean-up busier than the copies themselves.
+         */
+        private Map<Object, Node> now = new IdentityHashMap<>(), before = EMPTY;
+        private int times;
+
+        public void next(Collection<? extends Node> copies) {
+            if (++times % START_OVER == 0) {
+                before = now;
+                now = new IdentityHashMap<>(Math.max(32, before.size()));
+            }
+            for (Node n : copies) {
+                // The save itself holds on to this one, so it can only take over what's in it.
+                if (keep(n) instanceof Obj same && same != n) {
+                    ((Obj) n).prims = same.prims;
+                    ((Obj) n).refs = same.refs;
+                }
+            }
+            before = EMPTY;
+        }
+
+        /** The copy to go on with, or null if that isn't known yet because this is a part of itself. */
+        private @Nullable Node keep(Node n) {
+            if (n.kept != null) return n.kept == BUSY ? null : n.kept;
+            n.kept = BUSY;
+            Node old = now.get(n.target);
+            if (old == null) old = before.get(n.target);
+            if (old != null && old.getClass() != n.getClass()) old = null;
+            boolean same = switch (n) {
+                case Obj o -> {
+                    Obj p = (Obj) old;
+                    boolean refs = same(o.refs, p == null ? null : p.refs);
+                    yield refs && p.layout == o.layout && java.util.Arrays.equals(o.prims, p.prims);
+                }
+                case Coll c -> same(c.elems, old == null ? null : ((Coll) old).elems);
+                case MapN m -> {
+                    MapN p = (MapN) old;
+                    boolean keys = same(m.keys, p == null ? null : p.keys);
+                    yield same(m.vals, p == null ? null : p.vals) && keys;
+                }
+                case Arr a -> {
+                    Object p = old == null ? null : ((Arr) old).data;
+                    yield a.data instanceof Object[] all ? same(all, p instanceof Object[] them ? them : null)
+                            : p != null && Objects.deepEquals(a.data, p);
+                }
+                case Atom a -> {
+                    Object[] ref = {a.ref};
+                    boolean refs = same(ref, old == null ? null : new Object[]{((Atom) old).ref});
+                    a.ref = ref[0];
+                    yield refs && a.prim == ((Atom) old).prim;
+                }
+                case Thru t -> same(t.inside, old == null ? null : ((Thru) old).inside);
+            };
+            n.kept = same ? old : n;
+            if (!same || before != EMPTY) now.put(n.target, n.kept);
+            return n.kept;
+        }
+
+        /** Swaps what's in {@code mine}, all of it even once something is different, and says whether it's now the same as {@code old}. */
+        private boolean same(Object[] mine, Object @Nullable [] old) {
+            boolean same = old != null && old.length == mine.length;
+            for (int i = 0; i < mine.length; i++) {
+                if (mine[i] instanceof Node child) {
+                    Node kept = keep(child);
+                    if (kept == null) {
+                        same = false;
+                        continue;
+                    }
+                    mine[i] = kept;
+                }
+                same = same && mine[i] == old[i];
+            }
+            return same;
         }
     }
 

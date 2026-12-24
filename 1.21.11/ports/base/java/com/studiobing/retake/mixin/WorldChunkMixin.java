@@ -22,7 +22,7 @@ import net.minecraft.world.level.levelgen.Heightmap;
 public abstract class WorldChunkMixin {
     @Inject(method = "setBlockState", at = @At("HEAD"))
     private void retake$block(BlockPos pos, BlockState state, int flags, CallbackInfoReturnable<BlockState> cir) {
-        Journals.beforeBlockChange((LevelChunk) (Object) this, pos);
+        Journals.beforeBlockChange((LevelChunk) (Object) this, pos, state);
     }
 
     @Inject(method = "setBlockEntity", at = @At("HEAD"))

@@ -16,9 +16,16 @@ public final class Settings {
     private static final String LIST_VIEW = "list_view";
     private static final String SLOW_TICK_RATE = "slow_tick_rate";
     private static final String CINEMATIC = "cinematic";
+    private static final String REWIND_SECONDS = "rewind_seconds";
+    private static final String QUICK_PLACE = "quick_place";
+    /** How far the Rewind Seconds key can go back. */
+    public static final int SHORTEST_REWIND = 1, LONGEST_REWIND = 30;
+    private static final int USUAL_REWIND = 10;
     private static final Properties VALUES = read();
-    private static int slowTickRate = readSlowTickRate();
+    private static int slowTickRate = readNumber(SLOW_TICK_RATE, SlowMotion.SLOWEST, SlowMotion.FASTEST, SlowMotion.FASTEST);
+    private static int rewindSeconds = readNumber(REWIND_SECONDS, SHORTEST_REWIND, LONGEST_REWIND, USUAL_REWIND);
     private static Cinematic cinematic = readCinematic();
+    private static boolean quickPlace = Boolean.parseBoolean(VALUES.getProperty(QUICK_PLACE));
 
     /** Whether the saves menu is a list instead of a grid. */
     public static boolean listView() {
@@ -40,6 +47,17 @@ public final class Settings {
         set(SLOW_TICK_RATE, String.valueOf(rate));
     }
 
+    /** How many seconds the Rewind Seconds key goes back. */
+    public static int rewindSeconds() {
+        return rewindSeconds;
+    }
+
+    public static void setRewindSeconds(int seconds) {
+        if (seconds == rewindSeconds) return;
+        rewindSeconds = seconds;
+        set(REWIND_SECONDS, String.valueOf(seconds));
+    }
+
     /** What glides after the mouse in slow motion. */
     public static Cinematic cinematic() {
         return cinematic;
@@ -50,6 +68,16 @@ public final class Settings {
         set(CINEMATIC, what.name().toLowerCase(Locale.ROOT));
     }
 
+    /** Whether every click places its block right away, see {@link QuickPlace}. */
+    public static boolean quickPlace() {
+        return quickPlace;
+    }
+
+    public static void setQuickPlace(boolean on) {
+        quickPlace = on;
+        set(QUICK_PLACE, String.valueOf(on));
+    }
+
     private static Cinematic readCinematic() {
         for (Cinematic what : Cinematic.values()) {
             if (what.name().equalsIgnoreCase(VALUES.getProperty(CINEMATIC, "").trim())) return what;
@@ -57,11 +85,11 @@ public final class Settings {
         return Cinematic.NONE;
     }
 
-    private static int readSlowTickRate() {
+    private static int readNumber(String name, int least, int most, int usual) {
         try {
-            return Math.clamp(Integer.parseInt(VALUES.getProperty(SLOW_TICK_RATE, "").trim()), SlowMotion.SLOWEST, SlowMotion.FASTEST);
+            return Math.clamp(Integer.parseInt(VALUES.getProperty(name, "").trim()), least, most);
         } catch (NumberFormatException e) {
-            return SlowMotion.FASTEST;
+            return usual;
         }
     }
 
