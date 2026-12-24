@@ -2,7 +2,10 @@ package com.studiobing.retake.state;
 
 import it.unimi.dsi.fastutil.objects.Object2FloatMap;
 import org.lwjgl.glfw.GLFW;
+import org.lwjgl.system.MemoryStack;
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.Window;
+import com.studiobing.retake.CinematicCursor;
 import com.studiobing.retake.copy.Copier;
 import io.netty.channel.Channel;
 import it.unimi.dsi.fastutil.longs.LongSet;
@@ -97,6 +100,7 @@ import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.ticks.LevelTicks;
 import org.jspecify.annotations.Nullable;
 
+import java.nio.FloatBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -538,6 +542,7 @@ public final class Access {
     }
 
     public static void moveCursor(Minecraft client, double x, double y) {
+        CinematicCursor.startOver(client);
         setCursor(client, x, y);
         client.mouseHandler.cursorEntered(); // or the jump would count as you moving the mouse
         InputConstants.grabOrReleaseMouse(client.getWindow(), GLFW.GLFW_CURSOR_NORMAL, x, y);
@@ -546,6 +551,56 @@ public final class Access {
     /** Hides or shows the cursor without the game knowing. */
     public static void showCursor(Minecraft client, boolean show) {
         GLFW.glfwSetInputMode(client.getWindow().handle(), GLFW.GLFW_CURSOR, show ? GLFW.GLFW_CURSOR_NORMAL : GLFW.GLFW_CURSOR_DISABLED);
+    }
+
+    /** The game's own cursor goes to {@code x, y}, as if the mouse had moved it there. */
+    public static void glideCursor(MouseHandler mouse, double x, double y) {
+        mouse.accumulatedDX += x - mouse.xpos;
+        mouse.accumulatedDY += y - mouse.ypos;
+        mouse.xpos = x;
+        mouse.ypos = y;
+    }
+
+    /** When the game last looked at how far the mouse went, in seconds. */
+    public static double lastMouseTime(MouseHandler mouse) {
+        return mouse.lastHandleMovementTime;
+    }
+
+    /** Hides the system's cursor, but the mouse still goes where that would be. */
+    public static void hidePointer(Minecraft client) {
+        GLFW.glfwSetInputMode(client.getWindow().handle(), GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_HIDDEN);
+    }
+
+    public static void showPointer(Minecraft client) {
+        long window = client.getWindow().handle();
+        if (GLFW.glfwGetInputMode(window, GLFW.GLFW_CURSOR) == GLFW.GLFW_CURSOR_HIDDEN) {
+            GLFW.glfwSetInputMode(window, GLFW.GLFW_CURSOR, GLFW.GLFW_CURSOR_NORMAL);
+        }
+    }
+
+    public static boolean pointerInWindow(Minecraft client) {
+        return GLFW.glfwGetWindowAttrib(client.getWindow().handle(), GLFW.GLFW_HOVERED) == GLFW.GLFW_TRUE;
+    }
+
+    /** The name of the shape the cursor has, like "pointing_hand" over a button. */
+    public static String pointerShape(Minecraft client) {
+        return client.getWindow().currentCursor.toString();
+    }
+
+    /** How many pixels there are to one of what the mouse is measured in. On a Mac that's often two, elsewhere always one. */
+    public static double pixelsPerPoint(Minecraft client) {
+        Window window = client.getWindow();
+        return window.getWidth() / (double) Math.max(1, window.getScreenWidth());
+    }
+
+    /** How much bigger the system draws its cursor than on a plain old screen. */
+    public static double pointerScale(Minecraft client) {
+        if (Util.getPlatform() == Util.OS.OSX) return pixelsPerPoint(client);
+        try (MemoryStack stack = MemoryStack.stackPush()) {
+            FloatBuffer x = stack.floats(1), y = stack.floats(1);
+            GLFW.glfwGetWindowContentScale(client.getWindow().handle(), x, y);
+            return x.get(0);
+        }
     }
 
     public static float loadProgress(LevelLoadingScreen screen) {
@@ -918,6 +973,10 @@ public final class Access {
         return system.instanceToChannel;
     }
 
+    public static net.minecraft.client.sounds.ChannelAccess channel(SoundEngine system) {
+        return system.channelAccess;
+    }
+
     public static SoundEngineExecutor soundExecutor(SoundEngine system) {
         return system.executor;
     }
@@ -1066,6 +1125,15 @@ public final class Access {
     }
 
     // ---- real-clock timers on screen
+
+    /** How many ticks the game has been open for, which the hunger bar's shake is made from. */
+    public static int hudTicks(Gui hud) {
+        return hud.tickCount;
+    }
+
+    public static void setHudTicks(Gui hud, int ticks) {
+        hud.tickCount = ticks;
+    }
 
     public static void shiftHud(Gui hud, long ms) {
         hud.lastHealthTime += ms;

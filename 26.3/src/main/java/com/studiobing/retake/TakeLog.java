@@ -1,5 +1,6 @@
 package com.studiobing.retake;
 
+import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.util.Util;
@@ -15,11 +16,14 @@ import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 
 /**
- * Notes the exact moment of every save and rewind in a small file, and when the saves menu was open, so the Retake
- * Cutter app can find the clean run in a recording afterward. One file per game launch, one line per moment, and nothing of it ever shows in the game.
+ * Notes the exact moment of every save and rewind in a small file, when the saves menu was open and when the game was in
+ * slow motion, so the Retake Cutter app can find the clean run in a recording afterward. One file per game launch, one
+ * line per moment, and nothing of it ever shows in the game.
  *
  * <p>Each line has two clocks. The wall clock tells which recording a moment belongs to. The steady one never jumps,
- * which is what makes the time between two moments exact to a single frame.
+ * which is what makes the time between two moments exact to a single frame. It's the real one, not the one the game goes
+ * by in {@link SlowMotion}, because that's what a recording has. Lengths are in the game's time, which is what's missing
+ * from a video if the cutter doesn't take them out.
  *
  * <p>The file is written on a background thread: a save already holds the picture still for a moment, and waiting for
  * the disk would make that longer.
@@ -41,11 +45,12 @@ final class TakeLog {
     /**
      * The picture on screen right now is the one this save goes back to.
      *
-     * @param resumed when the game went on. It stood still in between, so the cutter can leave that out.
+     * @param stood how many milliseconds the game's clock stood still for it, so the cutter can leave them out. Mostly
+     *              none, because the game catches up on a short pause by itself.
      */
-    static void saved(Save save, long nanos, long resumed) {
+    static void saved(Save save, long nanos, long stood) {
         JsonObject line = line("save", save, nanos);
-        line.addProperty("resumed", resumed);
+        if (stood > 0) line.addProperty("resumed", SlowMotion.real(nanos + stood * 1_000_000));
         write(line);
     }
 
@@ -56,15 +61,42 @@ final class TakeLog {
         write(line);
     }
 
+    /** How long the game's clock really stood still for the last time the saves menu was open. */
+    static void stoodStill(long millis) {
+        JsonObject line = line("still", Util.getNanos());
+        line.addProperty("millis", millis);
+        write(line);
+    }
+
+    /**
+     * From {@code real} on the game runs at this tick rate. Can be a moment ahead, and then it only counts if no other
+     * change is noted for before it.
+     */
+    static void speed(int rate, long real) {
+        JsonObject line = lineAt("speed", real);
+        line.addProperty("rate", rate);
+        write(line);
+    }
+
+    /** Where the camera pointed in a row of frames: how long after {@code real}, yaw and pitch of each. */
+    static void turned(long real, JsonArray turns) {
+        JsonObject line = lineAt("turns", real);
+        line.add("frames", turns);
+        write(line);
+    }
+
     /**
      * @param pressed when the rewind began
      * @param shown   when the saved picture came up
      * @param resumed when the game carried on from it, later than {@code shown} if the key was held
+     * @param clock   when the game's clock said what it did at the save. From there on it runs like the real one again,
+     *                so this is where the cutter has to put the save's own moment.
      */
-    static void rewound(Save save, long pressed, long shown, long resumed) {
+    static void rewound(Save save, long pressed, long shown, long resumed, long clock) {
         JsonObject line = line("rewind", save, resumed);
-        line.addProperty("pressed", pressed);
-        line.addProperty("shown", shown);
+        line.addProperty("pressed", SlowMotion.real(pressed));
+        line.addProperty("shown", SlowMotion.real(shown));
+        line.addProperty("clock", SlowMotion.real(clock));
         write(line);
     }
 
@@ -77,9 +109,13 @@ final class TakeLog {
     }
 
     private static JsonObject line(String what, long nanos) {
+        return lineAt(what, SlowMotion.real(nanos));
+    }
+
+    private static JsonObject lineAt(String what, long nanos) {
         JsonObject line = new JsonObject();
         line.addProperty("what", what);
-        long ago = Util.getNanos() - nanos;
+        long ago = SlowMotion.real(Util.getNanos()) - nanos;
         line.addProperty("wall", ChronoUnit.MICROS.between(Instant.EPOCH, Instant.now().minusNanos(ago)));
         line.addProperty("nanos", nanos);
         return line;

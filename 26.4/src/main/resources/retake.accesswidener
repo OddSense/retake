@@ -8,6 +8,7 @@ accessible	class	net/minecraft/client/resources/model/sprite/AtlasManager$AtlasE
 accessible	class	net/minecraft/network/PacketProcessor$ListenerAndPacket
 accessible	class	net/minecraft/server/level/ChunkMap$TrackedEntity
 accessible	class	net/minecraft/world/level/chunk/PalettedContainer$Data
+accessible	field	com/mojang/blaze3d/platform/Window	currentCursor	Lcom/mojang/blaze3d/platform/cursor/CursorType;
 accessible	field	com/mojang/blaze3d/vertex/UberGpuBuffer	stagedAllocations	Lit/unimi/dsi/fastutil/objects/Object2ObjectOpenHashMap;
 accessible	field	net/minecraft/client/DeltaTracker$Timer	deltaTickResidual	F
 accessible	field	net/minecraft/client/DeltaTracker$Timer	deltaTicks	F
@@ -28,6 +29,7 @@ accessible	field	net/minecraft/client/Minecraft	rightClickDelay	I
 accessible	field	net/minecraft/client/Minecraft	sdlEventHandler	Lcom/mojang/blaze3d/platform/SDLEventHandler;
 accessible	field	net/minecraft/client/MouseHandler	accumulatedDX	D
 accessible	field	net/minecraft/client/MouseHandler	accumulatedDY	D
+accessible	field	net/minecraft/client/MouseHandler	cursorHidden	Z
 accessible	field	net/minecraft/client/MouseHandler	lastHandleMovementTime	D
 accessible	field	net/minecraft/client/MouseHandler	smoothTurnX	Lnet/minecraft/util/SmoothDouble;
 accessible	field	net/minecraft/client/MouseHandler	smoothTurnY	Lnet/minecraft/util/SmoothDouble;
@@ -40,6 +42,7 @@ accessible	field	net/minecraft/client/gui/Hud	lastHealthTime	J
 accessible	field	net/minecraft/client/gui/Hud	lastToolHighlight	Lnet/minecraft/world/item/ItemStack;
 accessible	field	net/minecraft/client/gui/Hud	spectatorGui	Lnet/minecraft/client/gui/components/spectator/SpectatorGui;
 accessible	field	net/minecraft/client/gui/Hud	subtitleOverlay	Lnet/minecraft/client/gui/components/SubtitleOverlay;
+accessible	field	net/minecraft/client/gui/Hud	tickCount	I
 accessible	field	net/minecraft/client/gui/Hud	toolHighlightTimer	I
 accessible	field	net/minecraft/client/gui/components/BossHealthOverlay	events	Ljava/util/Map;
 accessible	field	net/minecraft/client/gui/components/LerpingBossEvent	setTime	J
@@ -113,6 +116,7 @@ accessible	field	net/minecraft/client/sounds/MusicManager	currentGain	F
 accessible	field	net/minecraft/client/sounds/MusicManager	currentMusic	Lnet/minecraft/client/resources/sounds/SoundInstance;
 accessible	field	net/minecraft/client/sounds/MusicManager	nextSongDelay	I
 accessible	field	net/minecraft/client/sounds/MusicManager	toastShown	Z
+accessible	field	net/minecraft/client/sounds/SoundEngine	channelAccess	Lnet/minecraft/client/sounds/ChannelAccess;
 accessible	field	net/minecraft/client/sounds/SoundEngine	executor	Lnet/minecraft/client/sounds/SoundEngineExecutor;
 accessible	field	net/minecraft/client/sounds/SoundEngine	gainBySource	Lit/unimi/dsi/fastutil/objects/Object2FloatMap;
 accessible	field	net/minecraft/client/sounds/SoundEngine	instanceBySource	Lcom/google/common/collect/Multimap;
@@ -153,6 +157,7 @@ accessible	field	net/minecraft/server/network/ServerCommonPacketListenerImpl	kee
 accessible	field	net/minecraft/server/network/ServerCommonPacketListenerImpl	keepAliveTime	J
 accessible	field	net/minecraft/server/players/PlayerList	players	Ljava/util/List;
 accessible	field	net/minecraft/server/players/PlayerList	playersByUUID	Ljava/util/Map;
+accessible	field	net/minecraft/util/Util	timeSource	Lnet/minecraft/util/TimeSource$NanoTimeSource;
 accessible	field	net/minecraft/world/Stopwatches	stopwatches	Ljava/util/Map;
 accessible	field	net/minecraft/world/entity/Entity	levelCallback	Lnet/minecraft/world/level/entity/EntityInLevelCallback;
 accessible	field	net/minecraft/world/entity/ai/village/poi/PoiManager	loadedChunks	Lit/unimi/dsi/fastutil/longs/LongSet;

@@ -44,8 +44,12 @@ public final class Save {
     /** When each half was taken, on the game's own clock (nanoseconds). */
     public long serverNanos;
     public long clientNanos;
-    /** How long the server still had to wait for its next tick when it was saved. */
+    /** How long the server still had to wait for its next tick when your half was taken. */
     public long serverTickDelayNanos;
+    /** What {@link GameClock#read} said, or null for a stored save from before 0.40.0. */
+    volatile @Nullable Double clock;
+    /** How far the game was behind at the save, from the one before it. */
+    long behind;
     /** Real-world date and time of the save, for the menu. */
     public LocalDateTime madeAt = LocalDateTime.now();
     public String dimension = "";

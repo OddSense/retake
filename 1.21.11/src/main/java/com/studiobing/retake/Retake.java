@@ -21,8 +21,8 @@ import org.slf4j.LoggerFactory;
 /**
  * Retake: save a moment, rewind to it, and carry on so smoothly nobody watching a recording can tell.
  *
- * <p>Three keys: Save (I), Rewind (O, hold to look at the saved frame first) and Saves (L, the menu of every
- * save). Singleplayer only, because rewinding needs both the world and your game in the same program.
+ * <p>Four keys: Save (I), Rewind (O, hold to look at the saved frame first), Saves (L, the menu of every save) and
+ * Toggle Slow Motion (B). Singleplayer only, because rewinding needs both the world and your game in the same program.
  */
 public final class Retake implements ClientModInitializer {
     public static final String ID = "retake";
@@ -32,6 +32,7 @@ public final class Retake implements ClientModInitializer {
     static KeyBinding saveKey;
     static KeyBinding rewindKey;
     static KeyBinding savesKey;
+    static KeyBinding slowKey;
     private static int worldsJoined;
 
     @Override
@@ -40,6 +41,7 @@ public final class Retake implements ClientModInitializer {
         saveKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.retake.save", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_I, CATEGORY));
         rewindKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.retake.rewind", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_O, CATEGORY));
         savesKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.retake.saves", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_L, CATEGORY));
+        slowKey = KeyBindingHelper.registerKeyBinding(new KeyBinding("key.retake.slow_motion", InputUtil.Type.KEYSYM, GLFW.GLFW_KEY_B, CATEGORY));
 
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
             int left = worldsJoined;
@@ -52,6 +54,7 @@ public final class Retake implements ClientModInitializer {
             worldsJoined++;
             leaveWorld();
             Saves.load(client);
+            CinematicCursor.prepare(client);
             // Behind the curtain everything has run before, and practicing would only delay it.
             if (!Curtain.up()) WarmUp.joined();
             InitialJoin.joined(client);
@@ -76,14 +79,24 @@ public final class Retake implements ClientModInitializer {
         Curtain.onFrame(client);
         ScreenKeys.onFrame(client);
         MenuHold.onFrame(client);
-        if (client.world == null) return;
-        Timeline.onFrameStart(client);
-        Checker.onFrame(client);
+        if (client.world != null) {
+            GameClock.onFrame(client);
+            onKeys(client);
+            Timeline.onFrameStart(client);
+            Checker.onFrame(client);
+        }
+        SlowMotion.onFrame(client);
+        CinematicCursor.onFrame(client);
     }
 
-    /** Whether this key press belongs to one of our three keys. */
+    /** Whether this key press belongs to one of our keys. */
     public static boolean isOurKey(KeyInput input) {
-        return saveKey.matchesKey(input) || rewindKey.matchesKey(input) || savesKey.matchesKey(input);
+        for (KeyBinding key : keys()) if (key.matchesKey(input)) return true;
+        return false;
+    }
+
+    static KeyBinding[] keys() {
+        return new KeyBinding[]{saveKey, rewindKey, savesKey, slowKey};
     }
 
     private static void afterTick(MinecraftClient client) {
@@ -91,11 +104,17 @@ public final class Retake implements ClientModInitializer {
         WarmUp.tick(client);
         Timeline.tick(client);
         InitialJoin.tick(client);
+    }
+
+    /** Every frame and not every tick, because in slow motion the next one of those can be a whole second away. */
+    private static void onKeys(MinecraftClient client) {
+        if (Timeline.isFrozen() || Curtain.up() || Checker.active()) return;
         while (saveKey.wasPressed()) Timeline.requestSave(client);
         while (rewindKey.wasPressed()) rewindToLast();
         while (savesKey.wasPressed()) {
             if (client.currentScreen == null) client.setScreen(new SavesScreen(null));
         }
+        while (slowKey.wasPressed()) SlowMotion.toggle();
     }
 
     static void rewindToLast() {
@@ -111,5 +130,7 @@ public final class Retake implements ClientModInitializer {
     private static void leaveWorld() {
         Timeline.reset();
         Saves.clear();
+        // A rewind to before the world was closed leaves it too, but that's none of the player's business.
+        if (!Curtain.up()) SlowMotion.off();
     }
 }

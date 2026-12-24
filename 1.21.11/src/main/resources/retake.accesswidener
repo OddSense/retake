@@ -105,6 +105,7 @@ accessible field net/minecraft/client/Mouse y D
 accessible field net/minecraft/client/Mouse cursorDeltaX D
 accessible field net/minecraft/client/Mouse cursorDeltaY D
 accessible field net/minecraft/client/Mouse lastTickTime D
+accessible field net/minecraft/client/util/Window cursor Lnet/minecraft/client/gui/cursor/Cursor;
 accessible field net/minecraft/client/gui/screen/Screen drawables Ljava/util/List;
 accessible field net/minecraft/client/gui/screen/Screen children Ljava/util/List;
 accessible field net/minecraft/client/gui/screen/Screen selectables Ljava/util/List;
@@ -127,6 +128,7 @@ accessible field net/minecraft/client/sound/SoundManager soundSystem Lnet/minecr
 accessible field net/minecraft/client/sound/SoundSystem started Z
 accessible field net/minecraft/client/sound/SoundSystem sources Ljava/util/Map;
 accessible field net/minecraft/client/sound/SoundSystem taskQueue Lnet/minecraft/client/sound/SoundExecutor;
+accessible field net/minecraft/client/sound/SoundSystem channel Lnet/minecraft/client/sound/Channel;
 accessible field net/minecraft/client/sound/SoundSystem tickingSounds Ljava/util/List;
 accessible field net/minecraft/client/sound/SoundSystem soundStartTicks Ljava/util/Map;
 accessible field net/minecraft/client/sound/SoundSystem soundEndTicks Ljava/util/Map;
@@ -157,6 +159,7 @@ accessible field net/minecraft/client/render/RenderTickCounter$Dynamic lastTimeM
 accessible field net/minecraft/client/render/RenderTickCounter$Dynamic timeMillis J
 accessible field net/minecraft/client/render/RenderTickCounter$Dynamic paused Z
 
+accessible field net/minecraft/client/gui/hud/InGameHud ticks I
 accessible field net/minecraft/client/gui/hud/InGameHud lastHealthCheckTime J
 accessible field net/minecraft/client/gui/screen/world/LevelLoadingScreen chunkLoadProgress Lnet/minecraft/client/world/ClientChunkLoadProgress;
 accessible field net/minecraft/client/texture/AbstractTexture sampler Lnet/minecraft/client/gl/GpuSampler;

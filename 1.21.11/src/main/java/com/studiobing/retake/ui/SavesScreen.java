@@ -1,5 +1,7 @@
 package com.studiobing.retake.ui;
 
+import com.studiobing.retake.Cinematic;
+import com.studiobing.retake.CinematicCursor;
 import com.studiobing.retake.MenuHold;
 import com.studiobing.retake.Retake;
 import com.studiobing.retake.Save;
@@ -13,6 +15,7 @@ import net.minecraft.client.gui.screen.ConfirmScreen;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.tooltip.Tooltip;
 import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.client.gui.widget.CyclingButtonWidget;
 import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.client.input.KeyInput;
 import net.minecraft.screen.ScreenTexts;
@@ -55,6 +58,12 @@ public final class SavesScreen extends Screen {
     private static final Identifier GRID_VIEW = Identifier.of(Retake.ID, "grid_view");
     private static final Identifier LIST_VIEW = Identifier.of(Retake.ID, "list_view");
     private static final int VIEW_BUTTON = 20;
+    private static final int SLIDER_W = 150;
+    private static final int CINEMATIC_W = 100;
+    private static final int BUTTON_GAP = 4;
+    private static final int MIN_DONE = 60;
+    /** One row of buttons with the gap to the next. */
+    private static final int ROW = 24;
 
     private static final Text RENAME = Text.translatable("retake.saves.rename");
     private static final int MAX_NAME = 40;
@@ -89,6 +98,7 @@ public final class SavesScreen extends Screen {
     private final @Nullable Screen parent;
     private Layout layout = Layout.grid();
     private @Nullable ButtonWidget viewButton;
+    private boolean twoRows;
     private List<Save> saves = new ArrayList<>();
     /** The save that was clicked, which shows the Rewind button. */
     private @Nullable Save selected;
@@ -114,11 +124,26 @@ public final class SavesScreen extends Screen {
         saves = new ArrayList<>(Saves.list());
         java.util.Collections.reverse(saves);
         if (!saves.contains(selected)) selected = null;
+        int slowWidth = SLIDER_W + BUTTON_GAP + CINEMATIC_W, doneRoom = width - 20 - VIEW_BUTTON - BUTTON_GAP;
+        // In a narrow window there's no room for slow motion next to Done, so it goes above.
+        twoRows = doneRoom - slowWidth - BUTTON_GAP < MIN_DONE;
+        // Done is only as wide as usual if the window has room for it.
+        int doneWidth = Math.min(200, twoRows ? doneRoom : doneRoom - slowWidth - BUTTON_GAP);
+        int doneRow = doneWidth + BUTTON_GAP + VIEW_BUTTON;
+        int slowX = (width - slowWidth - (twoRows ? 0 : BUTTON_GAP + doneRow)) / 2, slowY = height - (twoRows ? 28 + ROW : 28);
+        int doneX = twoRows ? (width - doneRow) / 2 : slowX + slowWidth + BUTTON_GAP;
+        addDrawableChild(new TickRateSlider(slowX, slowY, SLIDER_W, 20));
+        addDrawableChild(CyclingButtonWidget.builder(Cinematic::title, Settings.cinematic()).values(Cinematic.values())
+                .build(slowX + SLIDER_W + BUTTON_GAP, slowY, CINEMATIC_W, 20, Text.translatable("retake.saves.cinematic"),
+                        (button, what) -> {
+                            Settings.setCinematic(what);
+                            CinematicCursor.prepare(client);
+                        }));
         viewButton = addDrawableChild(ButtonWidget.builder(Text.empty(), b -> switchView())
-                .dimensions(width / 2 + 100 + 4, height - 28, VIEW_BUTTON, VIEW_BUTTON).build());
+                .dimensions(doneX + doneWidth + BUTTON_GAP, height - 28, VIEW_BUTTON, VIEW_BUTTON).build());
         useLayout();
         addDrawableChild(ButtonWidget.builder(Text.translatable("gui.done"), b -> close())
-                .dimensions(width / 2 - 100, height - 28, 200, 20).build());
+                .dimensions(doneX, height - 28, doneWidth, 20).build());
     }
 
     /** A save made right before this opened is only finished now, and can push out an old one. */
@@ -154,7 +179,7 @@ public final class SavesScreen extends Screen {
     }
 
     private int bottom() {
-        return height - 36;
+        return height - (twoRows ? 36 + ROW : 36);
     }
 
     private void load(Save save) {

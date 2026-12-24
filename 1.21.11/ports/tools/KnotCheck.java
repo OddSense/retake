@@ -3,16 +3,20 @@ import org.objectweb.asm.*; import org.objectweb.asm.tree.*;
 /** KnotCheck version mod.jar : attaches every hook of the mod to the real game code. No game is started, nothing opens. */
 public class KnotCheck {
     public static void main(String[] a) throws Throwable {
-        TreeMap<String, List<String>> targets = new TreeMap<>(); List<String> ours = new ArrayList<>(); Map<String,Integer> handlers = new TreeMap<>();
+        TreeMap<String, List<String>> targets = new TreeMap<>(); List<String> ours = new ArrayList<>(); Map<String,Integer> handlers = new TreeMap<>(); Set<String> others = new HashSet<>();
         try (JarFile j = new JarFile(a[1])) {
             for (JarEntry e : Collections.list(j.entries())) {
                 if (!e.getName().endsWith(".class")) continue;
                 ClassNode n = new ClassNode(); new ClassReader(j.getInputStream(e).readAllBytes()).accept(n, 0);
                 boolean mixin = false;
-                for (AnnotationNode an : Optional.ofNullable(n.invisibleAnnotations).orElse(List.of())) if (an.desc.endsWith("/Mixin;")) {
+                List<AnnotationNode> notes = Optional.ofNullable(n.invisibleAnnotations).orElse(List.of());
+                // Hooks into another mod only count if that one is there.
+                boolean other = notes.stream().anyMatch(an -> an.desc.endsWith("/Pseudo;"));
+                for (AnnotationNode an : notes) if (an.desc.endsWith("/Mixin;")) {
                     mixin = true;
                     for (int i = 0; i < an.values.size(); i += 2) for (Object v : an.values.get(i + 1) instanceof List<?> l ? l : List.of()) {
                         String t = v instanceof Type ty ? ty.getClassName() : v.toString().replace('/', '.');
+                        if (other) others.add(t);
                         targets.computeIfAbsent(t, k -> new ArrayList<>()).add(n.name);
                         for (MethodNode m : n.methods) if (m.name.startsWith("retake$")) handlers.merge(t, 1, Integer::sum);
                     }
@@ -25,6 +29,7 @@ public class KnotCheck {
         Thread.currentThread().setContextClassLoader(cl);
         int bad = 0, hooks = 0;
         for (var t : targets.entrySet()) try {
+            if (others.contains(t.getKey()) && cl.getResource(t.getKey().replace('.', '/') + ".class") == null) { System.out.println("not here: " + t.getKey()); continue; }
             Class<?> c = Class.forName(t.getKey(), false, cl);
             int got = 0; for (var m : c.getDeclaredMethods()) if (m.getName().contains("retake$")) got++;
             hooks += got;

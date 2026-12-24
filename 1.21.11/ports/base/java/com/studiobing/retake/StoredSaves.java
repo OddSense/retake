@@ -73,6 +73,7 @@ public final class StoredSaves {
         List<String> heldKeys = new ArrayList<>();
         OpenScreen screen;
         Long patternClock;
+        Double clock;
         SoundNotes sounds;
         boolean initial;
     }
@@ -282,6 +283,7 @@ public final class StoredSaves {
         for (KeyMapping key : save.heldKeys) notes.heldKeys.add(key.getName());
         notes.screen = save.openScreen;
         notes.patternClock = save.patternClock;
+        notes.clock = save.clock;
         notes.sounds = save.sounds == null ? null : save.sounds.finished();
         notes.initial = save.initial;
         // Written next to the old notes and then swapped in, so the notes are never half written.
@@ -354,6 +356,7 @@ public final class StoredSaves {
                     save.heldKeys = HeldKeys.byId(notes.heldKeys);
                     save.openScreen = notes.screen;
                     save.patternClock = notes.patternClock;
+                    save.clock = notes.clock;
                     save.sounds = notes.sounds;
                     save.initial = notes.initial;
                     save.stored = entry;

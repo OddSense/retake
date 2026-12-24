@@ -2,6 +2,7 @@ package com.studiobing.retake;
 
 import com.studiobing.retake.state.Access;
 import com.studiobing.retake.ui.SavesScreen;
+import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -21,6 +22,8 @@ public final class MenuHold {
     private static long lastFrame;
     private static long start;
     private static double cursorX, cursorY;
+    /** The frame the game's clock stopped at for the menu, in milliseconds, or -1. */
+    private static long stoppedAt = -1;
 
     /** The menu is coming up. Also called when it's back from asking whether to delete a save. */
     public static void start(Minecraft client) {
@@ -63,6 +66,26 @@ public final class MenuHold {
         IntegratedServer server = Minecraft.getInstance().getSingleplayerServer();
         long held = Util.getMillis() - start;
         if (Timeline.alive(server)) server.execute(() -> Access.shiftStopwatches(server, held));
+    }
+
+    /** A rewind is about to take the menu away, and sets the game's clock anyway. */
+    static void leave() {
+        end();
+        stoppedAt = -1;
+    }
+
+    /** End of every frame, when the game tells its clock whether to stand still until the next one. */
+    public static void onClock(Minecraft client, boolean paused) {
+        if (!on && stoppedAt < 0) return;
+        long frame = Access.lastTimeMillis((DeltaTracker.Timer) client.getDeltaTracker());
+        if (on) {
+            if (paused && stoppedAt < 0) stoppedAt = frame;
+            return;
+        }
+        long still = frame - stoppedAt, gone = GameClock.wholeSteps(still);
+        stoppedAt = -1;
+        GameClock.setBehind(GameClock.behind() + still - gone);
+        TakeLog.stoodStill(gone);
     }
 
     /** Whether the menu is open, so no new music may start. */

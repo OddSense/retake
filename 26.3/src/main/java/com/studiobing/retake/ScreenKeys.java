@@ -25,7 +25,7 @@ public final class ScreenKeys {
         // Choosing a new key for something.
         if (screen instanceof KeyBindsScreen keys && keys.selectedKey != null) return;
         if (screen.getFocused() instanceof EditBox field && field.canConsumeInput()) return;
-        for (KeyMapping key : new KeyMapping[]{Retake.saveKey, Retake.rewindKey, Retake.savesKey}) {
+        for (KeyMapping key : Retake.keys()) {
             if (key.matches(input)) pressed = key;
         }
     }
@@ -48,6 +48,9 @@ public final class ScreenKeys {
         } else if (key == Retake.saveKey) {
             // A save would show the menu of saves in its own picture.
             if (!ours) Timeline.requestSave(client);
+        } else if (key == Retake.slowKey) {
+            // Nothing moves behind the menu of saves, so nobody would see what the key just did.
+            if (!ours) SlowMotion.toggle();
         } else if (screen instanceof SavesScreen) {
             screen.onClose();
         } else if (!ours) {

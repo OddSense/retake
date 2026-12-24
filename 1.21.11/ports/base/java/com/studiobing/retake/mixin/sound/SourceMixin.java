@@ -2,6 +2,7 @@ package com.studiobing.retake.mixin.sound;
 
 import com.mojang.blaze3d.audio.Channel;
 import com.studiobing.retake.Retake;
+import com.studiobing.retake.SlowMotion;
 import com.studiobing.retake.state.SoundState;
 import com.studiobing.retake.state.SourceDuck;
 import com.studiobing.retake.state.StreamDuck;
@@ -14,6 +15,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -37,6 +39,9 @@ public abstract class SourceMixin implements SourceDuck {
 
     @Unique
     private int retake$playedPieces;
+    /** Its pitch at the game's usual speed. */
+    @Unique
+    private float retake$pitch = 1;
 
     @Override
     public SoundState.@Nullable Spot retake$spot() {
@@ -53,6 +58,18 @@ public abstract class SourceMixin implements SourceDuck {
     @Override
     public int retake$number() {
         return source;
+    }
+
+    @Override
+    public void retake$changeSpeed() {
+        AL10.alSourcef(source, AL10.AL_PITCH, retake$pitch * SlowMotion.speed());
+    }
+
+    /** A sound's pitch is how fast it plays, so that's all it takes to slow it down along with the rest of the game. */
+    @ModifyArg(method = "setPitch", at = @At(value = "INVOKE", target = "Lorg/lwjgl/openal/AL10;alSourcef(IIF)V", remap = false), index = 2)
+    private float retake$slower(float pitch) {
+        retake$pitch = pitch;
+        return pitch * SlowMotion.speed();
     }
 
     @Inject(method = "removeProcessedBuffers", at = @At("RETURN"))

@@ -35,3 +35,8 @@ java {
     sourceCompatibility = JavaVersion.VERSION_21
     targetCompatibility = JavaVersion.VERSION_21
 }
+
+// iCloud leaves copies like "retake.mixins 2.json" next to the built files, and they'd end up in the mod.
+tasks.withType(Jar).configureEach {
+    exclude { it.name ==~ /.* \d+\.\w+/ }
+}

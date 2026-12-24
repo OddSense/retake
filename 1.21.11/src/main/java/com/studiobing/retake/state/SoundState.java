@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Every sound playing at the save, and how far into each one it was.
@@ -192,6 +193,18 @@ public final class SoundState {
         if (!HOLD.containsKey(src)) return false;
         WAITING.add(src);
         return true;
+    }
+
+    // ================================================================ slow motion
+
+    /** The game gets slower or faster in {@code nanos}, and every sound that's playing has to do so along with it. */
+    public static void changeSpeed(MinecraftClient client, long nanos) {
+        SoundSystem sounds = Access.soundSystem(client.getSoundManager());
+        if (!Access.started(sounds)) return;
+        Channel channel = Access.channel(sounds);
+        // Not on the sound thread, which would keep every other sound waiting until then.
+        CompletableFuture.delayedExecutor(nanos, TimeUnit.NANOSECONDS, Runnable::run)
+                .execute(() -> channel.execute(all -> all.forEach(source -> ((SourceDuck) source).retake$changeSpeed())));
     }
 
     // ================================================================ reopening a world

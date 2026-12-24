@@ -9,4 +9,7 @@ public interface SourceDuck {
 
     /** Its number in the sound library. */
     int retake$number();
+
+    /** Takes on the speed the game has now, see {@link com.studiobing.retake.SlowMotion}. */
+    void retake$changeSpeed();
 }

@@ -13,6 +13,7 @@
     "client.ClientPlayerEntityMixin",
     "client.ClientWorldMixin",
     "client.GameRendererMixin",
+    "client.IrisTimerMixin",
     "client.KeyBindingMixin",
     "client.KeyboardMixin",
     "client.MinecraftClientMixin",

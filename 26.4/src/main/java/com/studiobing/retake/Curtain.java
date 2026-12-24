@@ -259,8 +259,10 @@ public final class Curtain {
                 Retake.LOG.info("Save {} reopened after {} ms, {} chunks", number, now - start, chunks);
                 lift(client);
                 if (save != null) {
+                    // Your game's ticks waited for the picture to go away, so its clock starts from the save now.
+                    if (save.clock != null) GameClock.set(client, save.clock);
                     long lifted = Util.getNanos();
-                    TakeLog.rewound(save, startNanos, lifted, lifted);
+                    TakeLog.rewound(save, startNanos, lifted, lifted, lifted);
                 }
                 if (reopened != null) Access.catchUp(client, Retake.rewindKey);
                 // Still holding the key: look at the saved frame, like with any other rewind.

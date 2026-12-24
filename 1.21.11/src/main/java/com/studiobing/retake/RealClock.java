@@ -40,8 +40,17 @@ public final class RealClock {
 
     /** Lets the patterns move on from {@code at}. */
     static void runPatterns(long at) {
+        runPatterns(at, Util.getMeasuringTimeMs());
+    }
+
+    /** Lets the patterns move on as if they had been at {@code at} when the real clock said {@code since}. */
+    static void runPatterns(long at, long since) {
         patternHeld = null;
-        patternOffset = at - Util.getMeasuringTimeMs();
+        patternOffset = at - since;
+    }
+
+    static void movePatterns(long millis) {
+        patternOffset += millis;
     }
 
     static void reset() {

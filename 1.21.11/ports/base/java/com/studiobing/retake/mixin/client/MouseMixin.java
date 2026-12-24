@@ -1,18 +1,23 @@
 package com.studiobing.retake.mixin.client;
 
+import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.studiobing.retake.Checker;
+import com.studiobing.retake.Cinematic;
+import com.studiobing.retake.CinematicCursor;
 import com.studiobing.retake.Curtain;
+import com.studiobing.retake.SlowMotion;
 import com.studiobing.retake.Timeline;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 import net.minecraft.client.input.MouseButtonInfo;
 import org.lwjgl.glfw.GLFW;
+import org.objectweb.asm.Opcodes;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** While frozen (or checking) the mouse doesn't turn the camera or scroll the hotbar. */
+/** While frozen (or checking) the mouse doesn't turn the camera or scroll the hotbar. In slow motion both it and the cursor can glide. */
 @Mixin(MouseHandler.class)
 public abstract class MouseMixin {
     @Inject(method = "turnPlayer", at = @At("HEAD"), cancellable = true)
@@ -35,5 +40,34 @@ public abstract class MouseMixin {
     @Inject(method = "onScroll", at = @At("HEAD"), cancellable = true)
     private void retake$noScroll(long window, double horizontal, double vertical, CallbackInfo ci) {
         if (Timeline.clientFrozen || Curtain.up()) ci.cancel();
+    }
+
+    @ModifyExpressionValue(method = "turnPlayer", at = @At(value = "FIELD",
+            target = "Lnet/minecraft/client/Options;smoothCamera:Z", opcode = Opcodes.GETFIELD))
+    private boolean retake$smoothView(boolean smooth) {
+        return smooth || Cinematic.smoothsView();
+    }
+
+    @Inject(method = "onMove", at = @At("HEAD"), cancellable = true)
+    private void retake$cursorStays(long window, double x, double y, CallbackInfo ci) {
+        if (window == Minecraft.getInstance().getWindow().handle() && CinematicCursor.mouseMoved(x, y)) ci.cancel();
+    }
+
+    @Inject(method = "handleAccumulatedMovement", at = @At("HEAD"))
+    private void retake$cursorGlides(CallbackInfo ci) {
+        CinematicCursor.glide(Minecraft.getInstance());
+    }
+
+    /** Opening or closing a screen puts the cursor in the middle. */
+    @Inject(method = {"grabMouse", "releaseMouse"}, at = @At(value = "INVOKE",
+            target = "Lcom/mojang/blaze3d/platform/InputConstants;grabOrReleaseMouse(Lcom/mojang/blaze3d/platform/Window;IDD)V"))
+    private void retake$cursorJumps(CallbackInfo ci) {
+        CinematicCursor.startOver(Minecraft.getInstance());
+    }
+
+    /** Two clicks a few seconds apart would be a double click in slow motion, and gather up a stack. */
+    @ModifyExpressionValue(method = "onButton", at = @At(value = "INVOKE", target = "Lnet/minecraft/util/Util;getMillis()J"))
+    private long retake$doubleClick(long millis) {
+        return SlowMotion.realMillis();
     }
 }
