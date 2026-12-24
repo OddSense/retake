@@ -8,7 +8,7 @@
 # line that's different in a port, the port's file gets <<<<<<< marks and this stops: fix those, then run "check".
 #
 # The check opens no game: it hooks the mod onto the real game code, copies and restores one of everything a save can
-# hold, and tries out luck, shared data and block updates over a few rewinds.
+# hold, and tries out luck, shared data, block updates, chunks and the minds of mobs over a few rewinds.
 set -u
 here="${0:A:h}"; mod="${here:h}"; desktop="${mod:h}"
 names=(26.3 26.4); typeset -A folder game reach
@@ -81,13 +81,14 @@ check() { # name
     "$bin/java" -cp "$asm" "$here/tools/Reach.java" "$loom/minecraft-merged.jar" "$s,$c" "$w/reach.txt" "$w/classes:$loom/minecraft-merged.jar:$libs" > "$w/reach-log.txt" 2>&1 || { cat "$w/reach-log.txt"; return 1; }
 
     local plain=$(tr ':' '\n' <<< "$libs" | grep -v 'net.fabricmc.fabric-api\|dev-launch-injector\|fabric-log4j-util' | tr '\n' ':') t bad=0; local -a args
-    for t in DryWorld DryRun; do
+    for t in DryWorld DryRun DryChunks DryMobs; do
         args=(); [[ $t == DryRun ]] && args=("$w/reach.txt")
         rsync -a "$w/run/" "$w/$t/"
-        (cd "$w/$t" && "$bin/java" -Djava.awt.headless=true -Dfabric.noGui=true -Dfabric.gameJarPath="$loom/minecraft-client.jar" -cp "$plain" "$here/tools/KnotCheck.java" "$g" "$jar" $t $args) > "$w/$t.txt" 2>&1
+        (cd "$w/$t" && "$bin/java" -Djava.awt.headless=true -Dfabric.noGui=true -Dfabric.gameJarPath="$loom/minecraft-client.jar" -cp "$plain" "$here/tools/KnotCheck.java" "$g" "$jar" $t $args) > "$w/$t.txt" 2>&1 &
     done
-    grep -h '^RESULT' "$w/DryRun.txt" | sed "s/^RESULT/$n:/"; sed -n "s/.*\[STDOUT\]: \(DRY.*\)/$n: \1/p" "$w/DryWorld.txt" "$w/DryRun.txt"
-    grep -q '^RESULT.* 0 problems' "$w/DryRun.txt" && grep -q 'DRYWORLD 0 wrong' "$w/DryWorld.txt" && grep -q 'DRYRUN .* 0 bad' "$w/DryRun.txt" || { echo "$n: something's wrong, see $w"; return 1; }
+    wait
+    grep -h '^RESULT' "$w/DryRun.txt" | sed "s/^RESULT/$n:/"; sed -n "s/.*\[STDOUT\]: \(DRY.*\)/$n: \1/p" "$w"/Dry*.txt
+    grep -q '^RESULT.* 0 problems' "$w/DryRun.txt" && grep -q 'DRYWORLD 0 wrong' "$w/DryWorld.txt" && grep -q 'DRYCHUNKS 0 wrong' "$w/DryChunks.txt" && grep -q 'DRYMOBS 0 wrong' "$w/DryMobs.txt" && grep -q 'DRYRUN .* 0 bad' "$w/DryRun.txt" || { echo "$n: something's wrong, see $w"; return 1; }
     echo "$n is fine: $jar"
 }
 

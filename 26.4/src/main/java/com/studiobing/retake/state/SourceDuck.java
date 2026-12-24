@@ -1,6 +1,12 @@
 package com.studiobing.retake.state;
 
-/** Added to every sound source: how many seconds into its sound it is. */
+import org.jspecify.annotations.Nullable;
+
+/** Added to every sound source. Sound thread only. */
 public interface SourceDuck {
-    float retake$seconds();
+    /** Where it is in its sound, or null if the sound is over. */
+    SoundState.@Nullable Spot retake$spot();
+
+    /** Its number in the sound library. */
+    int retake$number();
 }

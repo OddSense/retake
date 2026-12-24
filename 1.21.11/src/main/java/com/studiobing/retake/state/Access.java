@@ -1,5 +1,17 @@
 package com.studiobing.retake.state;
 
+import it.unimi.dsi.fastutil.objects.Object2FloatMap;
+import net.minecraft.registry.entry.RegistryEntry;
+import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.server.world.ChunkTicket;
+import net.minecraft.server.world.ChunkTicketType;
+import net.minecraft.sound.SoundEvent;
+import net.minecraft.sound.SoundCategory;
+import net.minecraft.client.sound.TickableSoundInstance;
+import net.minecraft.client.sound.Sound;
+import net.minecraft.client.sound.MusicTracker;
+import net.minecraft.client.sound.BiomeEffectSoundPlayer;
+import net.minecraft.client.sound.AbstractSoundInstance;
 import net.minecraft.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.block.entity.LidOpenable;
 import net.minecraft.block.entity.BlockEntityTicker;
@@ -17,6 +29,8 @@ import net.minecraft.client.gui.screen.ingame.BookScreen;
 import net.minecraft.client.gui.screen.ingame.CreativeInventoryScreen;
 import net.minecraft.registry.Registries;
 import net.minecraft.server.world.ServerEntityManager;
+import net.minecraft.world.chunk.PalettedContainer;
+import net.minecraft.world.chunk.ReadableContainer;
 import net.minecraft.world.entity.EntityTrackingStatus;
 import org.lwjgl.glfw.GLFW;
 import net.minecraft.client.gui.screen.Screen;
@@ -500,6 +514,24 @@ public final class Access {
         client.mouse.y = y;
     }
 
+    /**
+     * Leaves out how far the mouse moved in the last {@code millis}, while the picture stood still. Otherwise all of it
+     * would arrive with the next frame, and your view would leap.
+     */
+    public static void leaveOutMouse(MinecraftClient client, long millis) {
+        Mouse mouse = client.mouse;
+        double x = mouse.cursorDeltaX, y = mouse.cursorDeltaY;
+        askForInput(client);
+        mouse.cursorDeltaX = x;
+        mouse.cursorDeltaY = y;
+        mouse.lastTickTime += millis / 1000.0;
+    }
+
+    /** What the game does between two frames anyway: hands out every key press and mouse movement since the last time. */
+    private static void askForInput(MinecraftClient client) {
+        org.lwjgl.glfw.GLFW.glfwPollEvents();
+    }
+
     public static double cursorX(Mouse mouse) {
         return mouse.x;
     }
@@ -640,6 +672,45 @@ public final class Access {
     public static void watchAdvancements(MinecraftServer server, ServerPlayerEntity player) {
         player.getAdvancementTracker().clearCriteria();
         player.getAdvancementTracker().beginTrackingAllAdvancements(server.getAdvancementLoader());
+    }
+
+    // ---- keeping chunks loaded
+
+    /** Every chunk that's loaded because a player is near, and how strongly. */
+    static it.unimi.dsi.fastutil.longs.Long2IntMap loadedForPlayers(ServerWorld world) {
+        it.unimi.dsi.fastutil.longs.Long2IntMap out = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
+        for (var entry : world.getChunkManager().ticketManager.tickets.long2ObjectEntrySet()) {
+            for (ChunkTicket ticket : entry.getValue()) {
+                if (ticket.getType() == ChunkTicketType.PLAYER_LOADING) out.put(entry.getLongKey(), ticket.getLevel());
+            }
+        }
+        return out;
+    }
+
+    static void keep(ServerWorld world, long chunk, ChunkTicketType type, int level) {
+        world.getChunkManager().ticketManager.addTicket(chunk, new ChunkTicket(type, level));
+    }
+
+    static void letGo(ServerWorld world, long chunk, ChunkTicketType type, int level) {
+        world.getChunkManager().ticketManager.removeTicket(chunk, new ChunkTicket(type, level));
+    }
+
+    // ---- comparing chunks
+
+    /**
+     * Whether two bits of a chunk are stored exactly the same way, which takes no time to see. If not, they may still
+     * hold the same blocks. A chunk that the game sent twice is always stored alike.
+     */
+    static boolean storedAlike(ReadableContainer<?> one, ReadableContainer<?> two) {
+        if (!(one instanceof PalettedContainer<?> x) || !(two instanceof PalettedContainer<?> y)) return false;
+        PalettedContainer.Data<?> a = x.data, b = y.data;
+        int size = a.palette().getSize();
+        if (size != b.palette().getSize() || a.storage().getElementBits() != b.storage().getElementBits()
+                || !java.util.Arrays.equals(a.storage().getData(), b.storage().getData())) return false;
+        // The largest kind lists every block there is, and is the same everywhere.
+        if (size > 4096) return a.palette().getClass() == b.palette().getClass();
+        for (int i = 0; i < size; i++) if (a.palette().get(i) != b.palette().get(i)) return false;
+        return true;
     }
 
     // ---- the world's files
@@ -827,6 +898,15 @@ public final class Access {
         return r.isTerrainRenderComplete();
     }
 
+    /**
+     * Waits until the graphics card has drawn everything it was asked to. Frames that aren't shown are only handed to it
+     * along with the next one that is, so without this it had to work through all of them right after the jump, and the
+     * picture stood still a second time.
+     */
+    public static void finishDrawing() {
+        org.lwjgl.opengl.GL11.glFinish();
+    }
+
     // ---- sound
 
     public static SoundSystem soundSystem(SoundManager manager) {
@@ -851,6 +931,83 @@ public final class Access {
 
     public static Object[] soundCollections(SoundSystem s) {
         return new Object[]{s.tickingSounds, s.soundStartTicks, s.soundEndTicks, s.soundsToPlayNextTick, s.sounds, s.volumes};
+    }
+
+    /** What's faded out right now, by kind of sound. Everything else is at full volume. */
+    public static Object2FloatMap<SoundCategory> volumes(SoundSystem s) {
+        return s.volumes;
+    }
+
+    public static Map<SoundInstance, Integer> soundEnds(SoundSystem s) {
+        return s.soundEndTicks;
+    }
+
+    /** Sounds that are still to come, and in which tick. */
+    public static Map<SoundInstance, Integer> soundsLater(SoundSystem s) {
+        return s.soundStartTicks;
+    }
+
+    public static List<TickableSoundInstance> soundsNextTick(SoundSystem s) {
+        return s.soundsToPlayNextTick;
+    }
+
+    public static int soundTicks(SoundSystem s) {
+        return s.ticks;
+    }
+
+    public static void setSound(AbstractSoundInstance instance, Sound sound) {
+        instance.sound = sound;
+    }
+
+    public static @Nullable SoundInstance song(MusicTracker music) {
+        return music.current;
+    }
+
+    public static float musicVolume(MusicTracker music) {
+        return music.volume;
+    }
+
+    public static int nextSong(MusicTracker music) {
+        return music.timeUntilNextSong;
+    }
+
+    public static boolean songShown(MusicTracker music) {
+        return music.shownToast;
+    }
+
+    public static void setMusic(MusicTracker music, @Nullable SoundInstance song, float volume, int nextSong, boolean shown) {
+        music.current = song;
+        music.volume = volume;
+        // While a song plays there's no next one yet. If it couldn't be brought back, the game would wait forever.
+        music.timeUntilNextSong = song == null && nextSong == Integer.MAX_VALUE ? 100 : nextSong;
+        music.shownToast = shown;
+    }
+
+    public static Map<BlockPos, SoundInstance> jukeboxSongs(ClientWorld world) {
+        return world.worldEventHandler.playingSongs;
+    }
+
+    /** So taking the disc out stops it, and parrots nearby go on dancing. */
+    public static void jukeboxPlays(ClientWorld world, BlockPos pos, SoundInstance song) {
+        world.worldEventHandler.playingSongs.put(pos, song);
+        world.worldEventHandler.updateEntitiesForSong(world, pos, true);
+    }
+
+    public static void setUnderwater(ClientPlayerEntity player, boolean underwater) {
+        player.isSubmergedInWater = underwater;
+    }
+
+    public static @Nullable BiomeEffectSoundPlayer biomeSounds(ClientPlayerEntity player) {
+        for (Object o : player.tickables) if (o instanceof BiomeEffectSoundPlayer b) return b;
+        return null;
+    }
+
+    public static Map<RegistryEntry<SoundEvent>, BiomeEffectSoundPlayer.MusicLoop> biomeLoops(BiomeEffectSoundPlayer b) {
+        return b.soundLoops;
+    }
+
+    public static void setMood(BiomeEffectSoundPlayer b, float mood) {
+        b.moodPercentage = mood;
     }
 
     // ---- the frame timer

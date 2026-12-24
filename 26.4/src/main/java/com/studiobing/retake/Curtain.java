@@ -3,6 +3,7 @@ package com.studiobing.retake;
 import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.studiobing.retake.state.Access;
+import com.studiobing.retake.state.SoundState;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -77,6 +78,11 @@ public final class Curtain {
         return stage == Stage.DRAWING || stage == Stage.REOPENING || stage == Stage.REMEMBERING;
     }
 
+    /** The world already runs again behind the picture, for the last moment before it goes away. */
+    public static boolean running() {
+        return stage == Stage.REMEMBERING;
+    }
+
     /** Whether hunger, effects and the like wait too. The game's own way to hold a world still leaves players out. */
     public static boolean holdsPlayers() {
         return serverHeld;
@@ -92,6 +98,7 @@ public final class Curtain {
         shown = 0;
         takePicture(client, save);
         Access.showCursor(client, false);
+        SoundState.quiet();
         up = true;
         working = true;
         client.execute(() -> {
@@ -247,7 +254,7 @@ public final class Curtain {
             }
             case REMEMBERING -> {
                 Save save = target;
-                boolean done = save == null || save.complete() || now - stageStart > MAX_REMEMBERING_MILLIS;
+                boolean done = save == null || save.complete() && SoundState.ready() || now - stageStart > MAX_REMEMBERING_MILLIS;
                 if (!done && client.level != null && client.gui.screen() == reopened) return;
                 Retake.LOG.info("Save {} reopened after {} ms, {} chunks", number, now - start, chunks);
                 lift(client);
@@ -268,6 +275,7 @@ public final class Curtain {
 
     /** Lets the world go on, and has the game copy it right away. */
     private static void remember(Minecraft client, long now) {
+        if (target != null && target.sounds != null) target.sounds.play(client);
         enter(Stage.REMEMBERING, now);
         IntegratedServer server = client.getSingleplayerServer();
         Save save = target;
@@ -293,6 +301,7 @@ public final class Curtain {
         pictureWidth = 0;
         IntegratedServer server = client.getSingleplayerServer();
         if (server != null) server.execute(() -> release(server));
+        SoundState.uncover(client);
         if (client.gui.screen() != null) {
             client.mouseHandler.releaseMouse();
             Access.showCursor(client, true);

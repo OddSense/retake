@@ -38,9 +38,15 @@ final class TakeLog {
         Retake.LOG.debug("Noting saves and rewinds in {} ({})", FILE, line);
     }
 
-    /** The picture on screen right now is the one this save goes back to. */
-    static void saved(Save save, long nanos) {
-        write(line("save", save, nanos));
+    /**
+     * The picture on screen right now is the one this save goes back to.
+     *
+     * @param resumed when the game went on. It stood still in between, so the cutter can leave that out.
+     */
+    static void saved(Save save, long nanos, long resumed) {
+        JsonObject line = line("save", save, nanos);
+        line.addProperty("resumed", resumed);
+        write(line);
     }
 
     /** The saves menu came up, or is gone again. Each is noted right away, as the game may never get to the second. */

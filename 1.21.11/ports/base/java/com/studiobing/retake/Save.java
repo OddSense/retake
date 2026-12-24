@@ -2,6 +2,7 @@ package com.studiobing.retake;
 
 import com.studiobing.retake.state.ClientState;
 import com.studiobing.retake.state.ServerState;
+import com.studiobing.retake.state.SoundNotes;
 import com.studiobing.retake.state.WorldJournal;
 import org.jspecify.annotations.Nullable;
 
@@ -67,6 +68,8 @@ public final class Save {
     public volatile @Nullable Path stored;
     /** The screen that was open, for when the world was closed since. */
     volatile @Nullable OpenScreen openScreen;
+    /** What was playing, for the same reason. */
+    volatile @Nullable SoundNotes sounds;
     /** It came from an earlier session, and the running game copied it when it was opened again. */
     volatile boolean reopened;
     volatile CompletableFuture<Void> writing = CompletableFuture.completedFuture(null);

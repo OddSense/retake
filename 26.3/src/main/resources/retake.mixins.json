@@ -32,6 +32,8 @@
     "server.ServerEntityManagerMixin",
     "sound.AbstractSoundInstanceMixin",
     "sound.MusicTrackerMixin",
+    "sound.OggAudioStreamMixin",
+    "sound.RepeatingAudioStreamMixin",
     "sound.SoundSystemMixin",
     "sound.SourceMixin"
   ],

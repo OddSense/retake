@@ -56,6 +56,8 @@ public final class Retake implements ClientModInitializer {
             InitialJoin.joined(client);
         });
         ServerLifecycleEvents.SERVER_STARTED.register(Curtain::onServerStarted);
+        ClientTickEvents.START_CLIENT_TICK.register(client -> Hitches.tickStarts());
+        ClientTickEvents.END_CLIENT_TICK.register(client -> Hitches.tickEnds());
         ClientTickEvents.END_CLIENT_TICK.register(Retake::afterTick);
 
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registry) -> dispatcher.register(
@@ -69,6 +71,7 @@ public final class Retake implements ClientModInitializer {
     /** Start of every frame (render thread), before anything in the frame runs. */
     public static void onFrameStart(Minecraft client) {
         Luck.onRenderThread();
+        Hitches.onFrame();
         Curtain.onFrame(client);
         ScreenKeys.onFrame(client);
         MenuHold.onFrame(client);

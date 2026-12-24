@@ -40,7 +40,8 @@ final class Blocks {
     static void writeSection(LevelChunk chunk, int index, LevelChunkSection saved, boolean client) {
         LevelChunkSection[] live = chunk.getSections();
         LevelChunkSection current = live[index];
-        if (current == saved) return;
+        if (current == saved || Access.storedAlike(current.getStates(), saved.getStates())
+                && Access.storedAlike(current.getBiomes(), saved.getBiomes())) return;
         Level world = chunk.getLevel();
         int sectionY = chunk.getSectionYFromSectionIndex(index);
         ChunkPos cp = chunk.getPos();

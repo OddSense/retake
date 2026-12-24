@@ -24,6 +24,13 @@ public final class FrameTimer {
         paused = Access.counterPaused(d);
     }
 
+    /** Leaves out the last {@code millis}, so the next frame follows the last one as if they had never passed. */
+    static void leaveOut(RenderTickCounter counter, long millis) {
+        RenderTickCounter.Dynamic d = (RenderTickCounter.Dynamic) counter;
+        Access.setLastTimeMillis(d, Access.lastTimeMillis(d) + millis);
+        Access.setTimeMillis(d, Access.timeMillis(d) + millis);
+    }
+
     /** Holds the timer on the saved frame's in-between point for as long as the game stays frozen. */
     void freezeOn(RenderTickCounter counter) {
         RenderTickCounter.Dynamic d = (RenderTickCounter.Dynamic) counter;

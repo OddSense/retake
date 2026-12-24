@@ -3,6 +3,7 @@ package com.studiobing.retake;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.studiobing.retake.state.Access;
+import com.studiobing.retake.state.SoundNotes;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.screen.MessageScreen;
 import net.minecraft.client.gui.screen.TitleScreen;
@@ -72,6 +73,7 @@ public final class StoredSaves {
         List<String> heldKeys = new ArrayList<>();
         OpenScreen screen;
         Long patternClock;
+        SoundNotes sounds;
         boolean initial;
     }
 
@@ -280,6 +282,7 @@ public final class StoredSaves {
         for (KeyBinding key : save.heldKeys) notes.heldKeys.add(key.getId());
         notes.screen = save.openScreen;
         notes.patternClock = save.patternClock;
+        notes.sounds = save.sounds == null ? null : save.sounds.finished();
         notes.initial = save.initial;
         // Written next to the old notes and then swapped in, so the notes are never half written.
         Path fresh = dir.resolve(NOTES + ".part");
@@ -351,6 +354,7 @@ public final class StoredSaves {
                     save.heldKeys = HeldKeys.byId(notes.heldKeys);
                     save.openScreen = notes.screen;
                     save.patternClock = notes.patternClock;
+                    save.sounds = notes.sounds;
                     save.initial = notes.initial;
                     save.stored = entry;
                     out.add(save);

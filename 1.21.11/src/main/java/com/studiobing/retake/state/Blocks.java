@@ -41,7 +41,8 @@ final class Blocks {
     static void writeSection(WorldChunk chunk, int index, ChunkSection saved, boolean client) {
         ChunkSection[] live = chunk.getSectionArray();
         ChunkSection current = live[index];
-        if (current == saved) return;
+        if (current == saved || Access.storedAlike(current.getBlockStateContainer(), saved.getBlockStateContainer())
+                && Access.storedAlike(current.getBiomeContainer(), saved.getBiomeContainer())) return;
         World world = chunk.getWorld();
         int sectionY = chunk.sectionIndexToCoord(index);
         ChunkPos cp = chunk.getPos();

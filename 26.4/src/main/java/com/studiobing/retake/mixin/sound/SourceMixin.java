@@ -1,8 +1,11 @@
 package com.studiobing.retake.mixin.sound;
 
 import com.mojang.blaze3d.audio.Channel;
+import com.studiobing.retake.Retake;
 import com.studiobing.retake.state.SoundState;
 import com.studiobing.retake.state.SourceDuck;
+import com.studiobing.retake.state.StreamDuck;
+import org.jspecify.annotations.Nullable;
 import org.lwjgl.openal.AL10;
 import org.lwjgl.openal.AL11;
 import org.spongepowered.asm.mixin.Final;
@@ -15,11 +18,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import net.minecraft.client.sounds.AudioStream;
 
 /**
  * Sound sources know how far into their sound they are, and can start partway in. Streamed sounds (music, long
- * sounds) are fed in one-second pieces, so their position is the pieces already played plus the spot in the current one.
+ * sounds) are fed in pieces of about a second, so their position is the pieces already played plus the samples since.
  */
 @Mixin(Channel.class)
 public abstract class SourceMixin implements SourceDuck {
@@ -35,9 +39,20 @@ public abstract class SourceMixin implements SourceDuck {
     private int retake$playedPieces;
 
     @Override
-    public float retake$seconds() {
-        float within = AL10.alGetSourcef(source, AL11.AL_SEC_OFFSET);
-        return stream == null ? within : retake$playedPieces + within;
+    public SoundState.@Nullable Spot retake$spot() {
+        // Still waiting to be let go by a rewind.
+        SoundState.Spot waiting = SoundState.SEEKS.get((Channel) (Object) this);
+        if (waiting != null) return waiting;
+        int state = AL10.alGetSourcei(source, AL10.AL_SOURCE_STATE);
+        if (state == AL10.AL_STOPPED) return null;
+        int offset = AL10.alGetSourcei(source, AL11.AL_SAMPLE_OFFSET);
+        int pieces = stream instanceof StreamDuck s ? s.retake$inLoop(retake$playedPieces) : retake$playedPieces;
+        return new SoundState.Spot(pieces, offset, state == AL10.AL_PAUSED);
+    }
+
+    @Override
+    public int retake$number() {
+        return source;
     }
 
     @Inject(method = "removeProcessedBuffers", at = @At("RETURN"))
@@ -45,28 +60,31 @@ public abstract class SourceMixin implements SourceDuck {
         retake$playedPieces += cir.getReturnValueI();
     }
 
-    /** A streamed sound restarting partway: skip the whole seconds before it starts filling. */
+    /** A streamed sound restarting partway: skip the pieces before it, before it starts filling. */
     @Inject(method = "attachBufferStream", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/audio/Channel;pumpBuffers(I)V"))
     private void retake$skipStream(AudioStream stream, CallbackInfo ci) {
-        Float seek = SoundState.SEEKS.get((Channel) (Object) this);
-        if (seek == null || seek < 1) return;
-        int whole = (int) Math.floor(seek);
+        SoundState.Spot spot = SoundState.SEEKS.get((Channel) (Object) this);
+        if (spot == null || spot.pieces() == 0) return;
         try {
-            for (int i = 0; i < whole; i++) {
-                if (stream.read(streamingBufferSize) == null) break;
+            int done = stream instanceof StreamDuck s ? s.retake$skip(spot.pieces(), streamingBufferSize) : 0;
+            for (; done < spot.pieces(); done++) {
+                ByteBuffer piece = stream.read(streamingBufferSize);
+                if (piece == null || !piece.hasRemaining()) break;
             }
-        } catch (IOException ignored) {
+        } catch (IOException e) {
+            Retake.LOG.warn("Couldn't go to the saved spot of a sound", e);
         }
-        retake$playedPieces = whole;
-        SoundState.SEEKS.put((Channel) (Object) this, seek - whole);
+        retake$playedPieces = spot.pieces();
     }
 
     @Inject(method = "play", at = @At("HEAD"), cancellable = true)
     private void retake$startPartway(CallbackInfo ci) {
         Channel self = (Channel) (Object) this;
-        Float seek = SoundState.takeSeek(self);
-        if (seek != null && seek > 0) AL10.alSourcef(source, AL11.AL_SEC_OFFSET, seek);
+        SoundState.Spot spot = SoundState.SEEKS.get(self);
+        if (spot == null) return;
+        if (spot.offset() > 0) AL10.alSourcei(source, AL11.AL_SAMPLE_OFFSET, spot.offset());
         // Mid-rewind: ready at its spot, started when the game carries on.
         if (SoundState.holdBack(self)) ci.cancel();
+        else SoundState.SEEKS.remove(self);
     }
 }

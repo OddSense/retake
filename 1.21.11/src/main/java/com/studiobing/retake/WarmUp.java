@@ -50,6 +50,7 @@ final class WarmUp {
     }
 
     private static void practice(List<Consumer<Copier.Capture>> targets) {
+        Hitches.warmUp();
         long end = System.nanoTime() + PRACTICE_NANOS;
         do {
             Copier.Capture capture = new Copier.Capture(8192);

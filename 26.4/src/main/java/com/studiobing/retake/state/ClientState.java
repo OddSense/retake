@@ -18,6 +18,7 @@ import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.util.Util;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
@@ -77,9 +78,10 @@ public final class ClientState {
         this.world = world;
     }
 
-    public static ClientState capture(Minecraft client, Save save) {
+    public static ClientState capture(Minecraft client, Save save, SoundState sound) {
         ClientLevel world = client.level;
         ClientState s = new ClientState(world);
+        TIMING.start();
         WorldJournal wj = new WorldJournal(world, true);
         save.journals.put(world, wj);
 
@@ -93,7 +95,9 @@ public final class ClientState {
             wj.chunksAtSave.put(chunk.getPos().pack(), chunk);
             loaded.add(chunk);
         }
+        TIMING.lap("chunks");
         Journals.copyBlockEntities(wj, loaded);
+        TIMING.lap("block entities");
         wj.centerX = Access.mapCenterX(map);
         wj.centerZ = Access.mapCenterZ(map);
         wj.radius = Access.mapRadius(map);
@@ -105,6 +109,7 @@ public final class ClientState {
             Entity e = entities.get(i);
             wj.clientEntities.add(new WorldJournal.EntityRecord(e, e.getUUID(), nodes[i], null));
         }
+        TIMING.lap(entities.size() + " entities");
 
         s.add("world", world, Access.worldSkips(world));
         s.add("interaction", client.gameMode);
@@ -134,7 +139,10 @@ public final class ClientState {
             s.cursorY = Access.cursorY(client.mouseHandler);
         }
         s.copyAll();
-        s.sound = SoundState.capture(client, new Copier.Capture(1024));
+        TIMING.lap("everything else, slowest " + slowest);
+        s.sound = sound;
+        sound.copy(client, new Copier.Capture(1024));
+        TIMING.lap("sound");
         s.luck = Luck.client();
 
         s.player = client.player;
@@ -153,7 +161,23 @@ public final class ClientState {
         for (SectionRenderDispatcher.RenderSection built : Access.builtChunks(client.levelRenderer)) {
             s.fadeStart.put(built.getSectionNode(), Access.fadeStart(built));
         }
+        TIMING.lap("fading chunks");
         return s;
+    }
+
+    /** What the last save or rewind spent its time on. */
+    public static final Timing TIMING = new Timing();
+
+    private static int counted;
+
+    /** Counts what was copied, for the log. A copy never changes, so this can take its time on another thread. */
+    public static void countLater(ClientState s) {
+        if (counted++ >= 3) return;
+        Util.ioPool().execute(() -> {
+            List<Copier.Node> all = new ArrayList<>();
+            for (Root r : s.roots) all.add(r.node);
+            Retake.LOG.info("Copied from your game: {}", Copier.count(all));
+        });
     }
 
     /** The big things a save copies, for practice runs. */
@@ -192,11 +216,6 @@ public final class ClientState {
     }
 
     private static String slowest = "";
-
-    /** The slowest part of the last save and how long it took, for the log. */
-    public static String slowest() {
-        return slowest;
-    }
 
     private void copyAll() {
         long[] took = new long[copies.size()];
@@ -258,6 +277,7 @@ public final class ClientState {
      * has to be drawn again.
      */
     public boolean restore(Minecraft client, Save save) {
+        TIMING.start();
         WorldJournal wj = save.journals.get(world);
         Blocks.redraw = false;
         Journals.restoring = save;
@@ -268,26 +288,33 @@ public final class ClientState {
                 Access.showWorld(client, world);
                 Blocks.redraw = true;
             }
+            TIMING.lap("other dimension");
             Copier.Restore restore = new Copier.Restore();
             restoreChunks(client, wj);
             Access.forgetLandedBlocks(client);
+            TIMING.lap("chunks");
             for (var entry : wj.sections.long2ObjectEntrySet()) {
                 LevelChunk chunk = wj.chunksAtSave.get(entry.getLongKey());
                 if (chunk == null) continue;
                 LevelChunkSection[] saved = entry.getValue();
                 for (int i = 0; i < saved.length; i++) if (saved[i] != null) Blocks.writeSection(chunk, i, saved[i], true);
             }
+            TIMING.lap(wj.sections.size() + " changed chunks");
             for (Map.Entry<BlockPos, Object> e : wj.blockEntities.entrySet()) {
                 LevelChunk chunk = wj.chunksAtSave.get(ChunkPos.pack(e.getKey().getX() >> 4, e.getKey().getZ() >> 4));
                 if (chunk != null) Blocks.restoreBlockEntity(chunk, e.getKey(), e.getValue(), restore);
             }
             Blocks.finishClient(world);
             if (crossing) Access.announceChunks(world);
+            TIMING.lap("block entities and light");
             restoreEntities(client, wj, restore);
+            TIMING.lap("entities");
 
             // Sounds first: starting them again adds subtitles, which the HUD restore then sets back.
             sound.restore(client, restore);
+            TIMING.lap("sound");
             for (Root r : roots) restore.root(r.node);
+            TIMING.lap("everything else");
 
             Luck.setClient(luck);
             client.player = player;
@@ -306,6 +333,7 @@ public final class ClientState {
 
             Access.reuploadAnimations(client.getAtlasManager());
             client.getMapTextureManager().resetData();
+            TIMING.lap("screen and textures");
         } finally {
             Journals.restoring = null;
         }

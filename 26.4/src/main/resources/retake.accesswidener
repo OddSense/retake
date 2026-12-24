@@ -7,6 +7,7 @@ accessible	class	net/minecraft/client/renderer/chunk/SectionRenderDispatcher$Sec
 accessible	class	net/minecraft/client/resources/model/sprite/AtlasManager$AtlasEntry
 accessible	class	net/minecraft/network/PacketProcessor$ListenerAndPacket
 accessible	class	net/minecraft/server/level/ChunkMap$TrackedEntity
+accessible	class	net/minecraft/world/level/chunk/PalettedContainer$Data
 accessible	field	com/mojang/blaze3d/vertex/UberGpuBuffer	stagedAllocations	Lit/unimi/dsi/fastutil/objects/Object2ObjectOpenHashMap;
 accessible	field	net/minecraft/client/DeltaTracker$Timer	deltaTickResidual	F
 accessible	field	net/minecraft/client/DeltaTracker$Timer	deltaTicks	F
@@ -24,6 +25,10 @@ accessible	field	net/minecraft/client/Minecraft	fpsPieRenderTicks	I
 accessible	field	net/minecraft/client/Minecraft	missTime	I
 accessible	field	net/minecraft/client/Minecraft	pause	Z
 accessible	field	net/minecraft/client/Minecraft	rightClickDelay	I
+accessible	field	net/minecraft/client/Minecraft	sdlEventHandler	Lcom/mojang/blaze3d/platform/SDLEventHandler;
+accessible	field	net/minecraft/client/MouseHandler	accumulatedDX	D
+accessible	field	net/minecraft/client/MouseHandler	accumulatedDY	D
+accessible	field	net/minecraft/client/MouseHandler	lastHandleMovementTime	D
 accessible	field	net/minecraft/client/MouseHandler	smoothTurnX	Lnet/minecraft/util/SmoothDouble;
 accessible	field	net/minecraft/client/MouseHandler	smoothTurnY	Lnet/minecraft/util/SmoothDouble;
 accessible	field	net/minecraft/client/MouseHandler	xpos	D
@@ -67,6 +72,7 @@ accessible	field	net/minecraft/client/multiplayer/ClientChunkCache$Storage	viewC
 accessible	field	net/minecraft/client/multiplayer/ClientChunkCache$Storage	viewCenterZ	I
 accessible	field	net/minecraft/client/multiplayer/ClientLevel	dragonParts	Ljava/util/List;
 accessible	field	net/minecraft/client/multiplayer/ClientLevel	entityStorage	Lnet/minecraft/world/level/entity/TransientEntitySectionManager;
+accessible	field	net/minecraft/client/multiplayer/ClientLevel	levelEventHandler	Lnet/minecraft/client/renderer/LevelEventHandler;
 accessible	field	net/minecraft/client/multiplayer/ClientLevel	players	Ljava/util/List;
 accessible	field	net/minecraft/client/multiplayer/ClientLevel	tickingEntities	Lnet/minecraft/world/level/entity/EntityTickList;
 accessible	field	net/minecraft/client/multiplayer/ClientLevel	tintCaches	Lit/unimi/dsi/fastutil/objects/Object2ObjectArrayMap;
@@ -79,7 +85,10 @@ accessible	field	net/minecraft/client/player/FirstPersonHandsAndItems	oMainHandH
 accessible	field	net/minecraft/client/player/FirstPersonHandsAndItems	oOffHandHeight	F
 accessible	field	net/minecraft/client/player/FirstPersonHandsAndItems	offHandHeight	F
 accessible	field	net/minecraft/client/player/FirstPersonHandsAndItems	offHandItem	Lnet/minecraft/world/item/ItemStack;
+accessible	field	net/minecraft/client/player/LocalPlayer	ambientSoundHandlers	Ljava/util/List;
+accessible	field	net/minecraft/client/player/LocalPlayer	ridingSoundId	I
 accessible	field	net/minecraft/client/renderer/GameRenderer	lightmapRenderStateExtractor	Lnet/minecraft/client/renderer/LightmapRenderStateExtractor;
+accessible	field	net/minecraft/client/renderer/LevelEventHandler	playingJukeboxSongs	Ljava/util/Map;
 accessible	field	net/minecraft/client/renderer/LevelRenderer	transientBlockRemovalQueue	Ljava/util/concurrent/BlockingQueue;
 accessible	field	net/minecraft/client/renderer/LevelRenderer	transientBlocks	Lit/unimi/dsi/fastutil/longs/Long2ObjectLinkedOpenHashMap;
 accessible	field	net/minecraft/client/renderer/LevelRenderer	viewArea	Lnet/minecraft/client/renderer/ViewArea;
@@ -95,7 +104,15 @@ accessible	field	net/minecraft/client/renderer/extract/LevelExtractor	transientB
 accessible	field	net/minecraft/client/renderer/texture/SpriteContents$AnimationState	isDirty	Z
 accessible	field	net/minecraft/client/renderer/texture/TextureAtlas	animatedTexturesStates	Ljava/util/List;
 accessible	field	net/minecraft/client/resources/model/sprite/AtlasManager	atlasByTexture	Ljava/util/Map;
+accessible	field	net/minecraft/client/resources/sounds/AbstractSoundInstance	sound	Lnet/minecraft/client/resources/sounds/Sound;
+accessible	field	net/minecraft/client/resources/sounds/BiomeAmbientSoundsHandler	loopSounds	Lit/unimi/dsi/fastutil/objects/Object2ObjectArrayMap;
+accessible	field	net/minecraft/client/resources/sounds/BiomeAmbientSoundsHandler	moodiness	F
+accessible	field	net/minecraft/client/resources/sounds/RidingEntitySoundInstance	ridingSoundId	I
 accessible	field	net/minecraft/client/sounds/ChannelAccess$ChannelHandle	channel	Lcom/mojang/blaze3d/audio/Channel;
+accessible	field	net/minecraft/client/sounds/MusicManager	currentGain	F
+accessible	field	net/minecraft/client/sounds/MusicManager	currentMusic	Lnet/minecraft/client/resources/sounds/SoundInstance;
+accessible	field	net/minecraft/client/sounds/MusicManager	nextSongDelay	I
+accessible	field	net/minecraft/client/sounds/MusicManager	toastShown	Z
 accessible	field	net/minecraft/client/sounds/SoundEngine	executor	Lnet/minecraft/client/sounds/SoundEngineExecutor;
 accessible	field	net/minecraft/client/sounds/SoundEngine	gainBySource	Lit/unimi/dsi/fastutil/objects/Object2FloatMap;
 accessible	field	net/minecraft/client/sounds/SoundEngine	instanceBySource	Lcom/google/common/collect/Multimap;
@@ -104,6 +121,7 @@ accessible	field	net/minecraft/client/sounds/SoundEngine	loaded	Z
 accessible	field	net/minecraft/client/sounds/SoundEngine	queuedSounds	Ljava/util/Map;
 accessible	field	net/minecraft/client/sounds/SoundEngine	queuedTickableSounds	Ljava/util/List;
 accessible	field	net/minecraft/client/sounds/SoundEngine	soundDeleteTime	Ljava/util/Map;
+accessible	field	net/minecraft/client/sounds/SoundEngine	tickCount	I
 accessible	field	net/minecraft/client/sounds/SoundEngine	tickingSounds	Ljava/util/List;
 accessible	field	net/minecraft/client/sounds/SoundManager	soundEngine	Lnet/minecraft/client/sounds/SoundEngine;
 accessible	field	net/minecraft/network/Connection	channel	Lio/netty/channel/Channel;
@@ -119,6 +137,7 @@ accessible	field	net/minecraft/server/level/ChunkMap	entityMap	Lit/unimi/dsi/fas
 accessible	field	net/minecraft/server/level/ChunkMap	poiManager	Lnet/minecraft/world/entity/ai/village/poi/PoiManager;
 accessible	field	net/minecraft/server/level/ChunkMap	updatingChunkMap	Lit/unimi/dsi/fastutil/longs/Long2ObjectLinkedOpenHashMap;
 accessible	field	net/minecraft/server/level/ChunkMap	visibleChunkMap	Lit/unimi/dsi/fastutil/longs/Long2ObjectLinkedOpenHashMap;
+accessible	field	net/minecraft/server/level/ServerChunkCache	ticketStorage	Lnet/minecraft/world/level/TicketStorage;
 accessible	field	net/minecraft/server/level/ServerLevel	ENTITY_COUNTER	Ljava/util/concurrent/atomic/AtomicInteger;
 accessible	field	net/minecraft/server/level/ServerLevel	debugSynchronizers	Lnet/minecraft/util/debug/LevelDebugSynchronizers;
 accessible	field	net/minecraft/server/level/ServerLevel	dragonParts	Lit/unimi/dsi/fastutil/ints/Int2ObjectMap;
@@ -140,12 +159,15 @@ accessible	field	net/minecraft/world/entity/ai/village/poi/PoiManager	loadedChun
 accessible	field	net/minecraft/world/entity/ai/village/poi/PoiRecord	freeTickets	I
 accessible	field	net/minecraft/world/entity/ai/village/poi/PoiRecord	setDirty	Ljava/lang/Runnable;
 accessible	field	net/minecraft/world/entity/ai/village/poi/PoiSection	records	Lit/unimi/dsi/fastutil/shorts/Short2ObjectMap;
+accessible	field	net/minecraft/world/entity/player/Player	wasUnderwater	Z
 accessible	field	net/minecraft/world/inventory/AbstractContainerMenu	menuType	Lnet/minecraft/world/inventory/MenuType;
 accessible	field	net/minecraft/world/level/Level	blockEntityTickers	Ljava/util/List;
 accessible	field	net/minecraft/world/level/Level	pendingBlockEntityTickers	Ljava/util/List;
+accessible	field	net/minecraft/world/level/TicketStorage	tickets	Lit/unimi/dsi/fastutil/longs/Long2ObjectOpenHashMap;
 accessible	field	net/minecraft/world/level/block/RedstoneTorchBlock	RECENT_TOGGLES	Ljava/util/Map;
 accessible	field	net/minecraft/world/level/block/entity/EnchantingTableBlockEntity	RANDOM	Lnet/minecraft/util/RandomSource;
 accessible	field	net/minecraft/world/level/chunk/LevelChunk	tickersInLevel	Ljava/util/Map;
+accessible	field	net/minecraft/world/level/chunk/PalettedContainer	data	Lnet/minecraft/world/level/chunk/PalettedContainer$Data;
 accessible	field	net/minecraft/world/level/chunk/storage/EntityStorage	simpleRegionStorage	Lnet/minecraft/world/level/chunk/storage/SimpleRegionStorage;
 accessible	field	net/minecraft/world/level/chunk/storage/SectionStorage	levelHeightAccessor	Lnet/minecraft/world/level/LevelHeightAccessor;
 accessible	field	net/minecraft/world/level/chunk/storage/SectionStorage	simpleRegionStorage	Lnet/minecraft/world/level/chunk/storage/SimpleRegionStorage;
@@ -164,7 +186,9 @@ accessible	method	net/minecraft/client/multiplayer/ClientChunkCache$Storage	getI
 accessible	method	net/minecraft/client/multiplayer/ClientChunkCache$Storage	inRange	(II)Z
 accessible	method	net/minecraft/client/multiplayer/ClientChunkCache$Storage	onChunkAdded	(Lnet/minecraft/world/level/chunk/LevelChunk;)V
 accessible	method	net/minecraft/client/multiplayer/ClientChunkCache$Storage	replace	(ILnet/minecraft/world/level/chunk/LevelChunk;)V
+accessible	method	net/minecraft/client/renderer/LevelEventHandler	notifyNearbyEntities	(Lnet/minecraft/world/level/Level;Lnet/minecraft/core/BlockPos;Z)V
 accessible	method	net/minecraft/client/renderer/texture/TextureAtlas	uploadAnimationFrames	()V
+accessible	method	net/minecraft/client/resources/sounds/UnderLiquidSubSound	<init>	(Lnet/minecraft/client/player/LocalPlayer;Lnet/minecraft/sounds/SoundEvent;)V
 accessible	method	net/minecraft/network/PacketProcessor$ListenerAndPacket	<init>	(Lnet/minecraft/network/PacketListener;Lnet/minecraft/network/protocol/Packet;)V
 accessible	method	net/minecraft/server/MinecraftServer	pollTask	()Z
 accessible	method	net/minecraft/server/PlayerAdvancements	registerListeners	(Lnet/minecraft/server/ServerAdvancementManager;)V

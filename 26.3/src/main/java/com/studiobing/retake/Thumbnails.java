@@ -13,6 +13,7 @@ import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Util;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -51,20 +52,24 @@ final class Thumbnails {
         client.execute(() -> store(client, save, small));
     }
 
+    /** Kept from one save to the next, because making new ones each time held up the frame. */
+    private static @Nullable RenderTarget half, quarter;
+
     /** Halves the frame twice. Each halving averages neat blocks of four pixels, so nothing gets jagged. */
     private static void grabSmall(Minecraft client, Consumer<NativeImage> then) {
         RenderTarget frame = client.gameRenderer.mainRenderTarget();
-        RenderTarget half = halve(frame);
-        RenderTarget quarter = halve(half);
-        half.destroyBuffers();
-        Screenshot.takeScreenshot(quarter, image -> {
-            quarter.destroyBuffers();
-            then.accept(image);
-        });
+        half = halve(frame, half);
+        quarter = halve(half, quarter);
+        Screenshot.takeScreenshot(quarter, then);
     }
 
-    private static RenderTarget halve(RenderTarget from) {
-        RenderTarget to = new TextureTarget("Retake picture", Math.max(1, from.width / 2), Math.max(1, from.height / 2), GpuFormat.RGBA8_UNORM, null);
+    private static RenderTarget halve(RenderTarget from, @Nullable RenderTarget last) {
+        int w = Math.max(1, from.width / 2), h = Math.max(1, from.height / 2);
+        RenderTarget to = last;
+        if (to == null || to.width != w || to.height != h) {
+            if (to != null) to.destroyBuffers();
+            to = new TextureTarget("Retake picture", w, h, GpuFormat.RGBA8_UNORM, null);
+        }
         try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder()
                 .createRenderPass(() -> "Retake picture", to.getColorTextureView(), Optional.empty())) {
             RenderSystem.bindDefaultUniforms(pass);

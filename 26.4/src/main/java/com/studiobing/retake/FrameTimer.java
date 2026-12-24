@@ -24,6 +24,13 @@ public final class FrameTimer {
         paused = Access.counterPaused(d);
     }
 
+    /** Leaves out the last {@code millis}, so the next frame follows the last one as if they had never passed. */
+    static void leaveOut(DeltaTracker counter, long millis) {
+        DeltaTracker.Timer d = (DeltaTracker.Timer) counter;
+        Access.setLastTimeMillis(d, Access.lastTimeMillis(d) + millis);
+        Access.setTimeMillis(d, Access.timeMillis(d) + millis);
+    }
+
     /** Holds the timer on the saved frame's in-between point for as long as the game stays frozen. */
     void freezeOn(DeltaTracker counter) {
         DeltaTracker.Timer d = (DeltaTracker.Timer) counter;

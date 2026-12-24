@@ -12,6 +12,7 @@ import net.minecraft.client.texture.NativeImageBackedTexture;
 import net.minecraft.client.util.ScreenshotRecorder;
 import net.minecraft.util.Identifier;
 import net.minecraft.util.Util;
+import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -50,20 +51,24 @@ final class Thumbnails {
         client.execute(() -> store(client, save, small));
     }
 
+    /** Kept from one save to the next, because making new ones each time held up the frame. */
+    private static @Nullable Framebuffer half, quarter;
+
     /** Halves the frame twice. Each halving averages neat blocks of four pixels, so nothing gets jagged. */
     private static void grabSmall(MinecraftClient client, Consumer<NativeImage> then) {
         Framebuffer frame = client.getFramebuffer();
-        Framebuffer half = halve(frame);
-        Framebuffer quarter = halve(half);
-        half.delete();
-        ScreenshotRecorder.takeScreenshot(quarter, image -> {
-            quarter.delete();
-            then.accept(image);
-        });
+        half = halve(frame, half);
+        quarter = halve(half, quarter);
+        ScreenshotRecorder.takeScreenshot(quarter, then);
     }
 
-    private static Framebuffer halve(Framebuffer from) {
-        Framebuffer to = new SimpleFramebuffer("Retake picture", Math.max(1, from.textureWidth / 2), Math.max(1, from.textureHeight / 2), false);
+    private static Framebuffer halve(Framebuffer from, @Nullable Framebuffer last) {
+        int w = Math.max(1, from.textureWidth / 2), h = Math.max(1, from.textureHeight / 2);
+        Framebuffer to = last;
+        if (to == null || to.textureWidth != w || to.textureHeight != h) {
+            if (to != null) to.delete();
+            to = new SimpleFramebuffer("Retake picture", w, h, false);
+        }
         try (RenderPass pass = RenderSystem.getDevice().createCommandEncoder()
                 .createRenderPass(() -> "Retake picture", to.getColorAttachmentView(), OptionalInt.empty())) {
             pass.setPipeline(RenderPipelines.TRACY_BLIT); // a plain copy, whatever its name

@@ -106,6 +106,11 @@ import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
+import net.minecraft.world.entity.ai.behavior.BehaviorControl;
+import net.minecraft.world.entity.ai.behavior.SetEntityLookTargetSometimes;
+import net.minecraft.world.entity.ai.behavior.ShufflingList;
+import net.minecraft.world.entity.ai.behavior.declarative.Trigger;
+import net.minecraft.world.entity.ai.memory.ExpirableValue;
 import net.minecraft.world.entity.ai.memory.MemoryModuleType;
 import net.minecraft.world.entity.ai.sensing.SensorType;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
@@ -146,8 +151,13 @@ import net.minecraft.world.phys.Vec2;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 import net.minecraft.world.ticks.LevelTickAccess;
+import org.apache.commons.lang3.mutable.Mutable;
+
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -158,6 +168,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li><b>VALUE</b>: never changes once made (text, block states, registry entries, records). Remembered by reference.</li>
  *   <li><b>BOUNDARY</b>: a shared game structure (a world, another entity, the renderer, the sound engine). Remembered by
  *   reference; its own state is captured separately where it matters, or not at all when it's rebuilt from other state.</li>
+ *   <li><b>THROUGH</b>: never changes itself, but holds on to something that does: a piece of game code that keeps its own
+ *   timer (villagers looking for a bed), or a mob's memory with a time limit. Remembered by reference, and what's inside
+ *   is copied.</li>
  *   <li><b>OWNED</b>: everything else. Copied field by field, all the way down.</li>
  * </ul>
  *
@@ -168,7 +181,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * renamed ({@code net.minecraft.class_1234}), and only class literals get renamed along with them when the mod is built.
  */
 public final class Rules {
-    public enum Kind { VALUE, BOUNDARY, OWNED }
+    public enum Kind { VALUE, BOUNDARY, THROUGH, OWNED }
 
     private static final ClassValue<Kind> KINDS = new ClassValue<>() {
         @Override
@@ -208,7 +221,21 @@ public final class Rules {
             "java.util.concurrent.locks.", "java.util.stream.", "javax.", "sun.", "jdk.",
             "io.netty.", "org.lwjgl.", "org.slf4j.", "org.apache.logging.", "com.mojang.blaze3d.", "com.mojang.brigadier.",
             "com.mojang.jtracy.", "com.google.common.cache.", "com.google.common.util.concurrent.", "oshi.",
-            "org.joml.Matrix", "net.fabricmc.", "net.irisshaders.", "net.caffeinemc."};
+            "org.joml.Matrix", "net.fabricmc.", "net.irisshaders.", "net.caffeinemc.",
+            // Online services that hang everything they have on the player list: friends, outfits, their own connections.
+            // None of it belongs to the world, and copying it took longer than copying your whole game.
+            "gg.essential.", "de.maxhenkel.voicechat.", "kotlin.coroutines.", "kotlinx."};
+
+    /**
+     * Parts of those packages that do hold game state. Lithium keeps the list of what every mob is doing right now in a
+     * list of its own (left alone, a mob that was walking at the save stands still forever after a rewind), and swaps the
+     * inside of chests and hoppers for a list of its own.
+     */
+    private static final String[] OWNED_PACKAGES = {
+            "net.caffeinemc.mods.lithium.common.util.collections.", "net.caffeinemc.mods.lithium.common.hopper."};
+
+    /** Lithium's listeners for things moving near a hopper. They're signed up with the world, so the live ones stay. */
+    private static final String LIVE_PACKAGE = "net.caffeinemc.mods.lithium.common.tracking.";
 
     private static final String[] VALUE_PACKAGES = {
             "java.time.", "java.util.regex.", "com.mojang.serialization.", "com.mojang.datafixers.", "com.mojang.authlib.",
@@ -271,6 +298,9 @@ public final class Rules {
 
     public static Kind kind(Object v) {
         if (v == ItemStack.EMPTY) return Kind.VALUE;
+        if (v instanceof java.util.Optional<?> o) {
+            return o.isPresent() && o.get() instanceof ExpirableValue ? Kind.THROUGH : Kind.VALUE;
+        }
         return KINDS.get(v.getClass());
     }
 
@@ -282,8 +312,11 @@ public final class Rules {
                 || java.util.concurrent.atomic.AtomicReference.class == c) {
             return Kind.OWNED;
         }
+        // So do these small boxes around a number the game counts with.
+        if (Mutable.class.isAssignableFrom(c)) return Kind.OWNED;
         if (c.isPrimitive() || c.isRecord() || c.isHidden() || c.isSynthetic() || c.getName().contains("$$Lambda")) {
-            return Kind.VALUE;
+            return !c.isRecord() && c.getName().startsWith("net.minecraft.") && lambdaFields(c).length > 0
+                    ? Kind.THROUGH : Kind.VALUE;
         }
         String name = c.getName();
         for (String p : IMMUTABLE_PREFIXES) if (name.startsWith(p)) return Kind.VALUE;
@@ -294,8 +327,51 @@ public final class Rules {
         if (SoundInstance.class.isAssignableFrom(c)) return Kind.OWNED;
         for (Class<?> t : BOUNDARY_TYPES) if (t.isAssignableFrom(c)) return Kind.BOUNDARY;
         for (String p : VALUE_PACKAGES) if (name.startsWith(p)) return Kind.VALUE;
+        for (String p : OWNED_PACKAGES) if (name.startsWith(p)) return Kind.OWNED;
         for (String p : BOUNDARY_PACKAGES) if (name.startsWith(p)) return Kind.BOUNDARY;
         return Kind.OWNED;
+    }
+
+    private static final Field[] NONE = {};
+
+    private static final ClassValue<Field[]> LAMBDA_FIELDS = new ClassValue<>() {
+        @Override
+        protected Field[] computeValue(Class<?> type) {
+            List<Field> out = new ArrayList<>();
+            for (Field f : type.getDeclaredFields()) {
+                if (Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) continue;
+                Kind kind = classify(f.getType());
+                if (kind == Kind.VALUE || kind == Kind.BOUNDARY) continue;
+                try {
+                    f.setAccessible(true);
+                    out.add(f);
+                } catch (RuntimeException e) {
+                    // Not ours to look into.
+                }
+            }
+            return out.isEmpty() ? NONE : out.toArray(Field[]::new);
+        }
+    };
+
+    /** The variables a piece of game code took along when it was made, if they could be ones that change. */
+    static Field[] lambdaFields(Class<?> lambda) {
+        return LAMBDA_FIELDS.get(lambda);
+    }
+
+    /**
+     * Whether something found inside a piece of game code is worth copying: counters, lists of what was tried, and the
+     * parts of a mob's brain. Anything else in there is only being pointed at, and is copied where it belongs.
+     */
+    static boolean insideLambda(Object v) {
+        Kind kind = kind(v);
+        if (kind == Kind.THROUGH) return true;
+        if (kind != Kind.OWNED) return false;
+        return v instanceof Mutable || v instanceof BehaviorControl || v instanceof Trigger || v instanceof ShufflingList
+                || v instanceof SetEntityLookTargetSometimes.Ticker
+                || v instanceof java.util.concurrent.atomic.AtomicInteger
+                || v instanceof java.util.concurrent.atomic.AtomicLong
+                || v instanceof java.util.concurrent.atomic.AtomicBoolean
+                || v.getClass().getName().startsWith("it.unimi.dsi.fastutil.");
     }
 
     /** JDK containers handled through their interface (fast). Everything else is copied field by field. */
@@ -318,7 +394,7 @@ public final class Rules {
         return Level.class.isAssignableFrom(t) || PacketListener.class.isAssignableFrom(t)
                 || EntityInLevelCallback.class.isAssignableFrom(t) || MinecraftServer.class.isAssignableFrom(t)
                 || Minecraft.class.isAssignableFrom(t) || Connection.class.isAssignableFrom(t)
-                || PlayerList.class.isAssignableFrom(t);
+                || PlayerList.class.isAssignableFrom(t) || t.getName().startsWith(LIVE_PACKAGE);
     }
 
     private static final Set<Class<?>> WARNED = Collections.newSetFromMap(new ConcurrentHashMap<>());

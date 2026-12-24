@@ -2,7 +2,9 @@ package com.studiobing.retake;
 
 import com.studiobing.retake.state.Access;
 import com.studiobing.retake.state.ClientState;
+import com.studiobing.retake.state.KeepLoaded;
 import com.studiobing.retake.state.ServerState;
+import com.studiobing.retake.state.SoundNotes;
 import com.studiobing.retake.state.SoundState;
 import it.unimi.dsi.fastutil.longs.LongSet;
 import net.minecraft.client.Minecraft;
@@ -68,8 +70,11 @@ public final class Timeline {
     private static boolean showing;
     /** Redrawing is only asked for while a frame is drawn, so the first frames can't tell whether it's done. */
     private static final int MIN_WAIT_FRAMES = 3;
-    private static final int QUIET_FRAMES = 5;
+    private static final int QUIET_FRAMES = 2;
+    /** And this long, because a chunk that's being worked on doesn't count as waiting anymore. */
+    private static final long QUIET_MILLIS = 25;
     private static int quietFrames;
+    private static long quietSince;
     /** Whether the rewind changed anything that has to be drawn again. If not, there's next to nothing to wait for. */
     private static boolean redraws;
     private static long rewindStart;
@@ -123,6 +128,7 @@ public final class Timeline {
 
     /** Server thread, end of a tick. */
     public static void onServerTickEnd(IntegratedServer server) {
+        if (!serverFrozen) KeepLoaded.tick(server);
         Save save = requested;
         if (save == null || serverFrozen) return;
         save.serverNanos = Util.getNanos();
@@ -212,16 +218,20 @@ public final class Timeline {
 
     private static void captureClient(Minecraft client, Save save, List<Save.Pending> before) {
         save.clientNanos = Util.getNanos();
+        long start = Util.getMillis();
+        // First of all, because it's the one thing that goes on while the rest is being copied.
+        SoundState sound = SoundState.mark(client);
         // A reopened save carries on from what the clock said back then.
         if (save.patternClock == null) save.patternClock = RealClock.pattern(Util.getMillis());
         else RealClock.runPatterns(save.patternClock);
         save.toClient.addAll(before);
-        save.client = ClientState.capture(client, save);
-        save.client.savedMillis = Util.getMillis();
+        save.client = ClientState.capture(client, save, sound);
+        save.client.savedMillis = start;
         save.frameTimer = new FrameTimer(client.getDeltaTracker());
         if (!save.reopened) {
             save.heldKeys = HeldKeys.now(client);
             save.openScreen = OpenScreen.onClient(client, save.openScreen);
+            save.sounds = SoundNotes.of(client, sound);
         }
         save.dimension = client.level.dimension().identifier().getPath();
         if (!save.reopened) Thumbnails.take(client, save);
@@ -229,8 +239,27 @@ public final class Timeline {
         ClientPacketListener handler = client.getConnection();
         if (handler != null) handler.send(new ServerboundPongPacket(PONG_MARK | save.number));
         Saves.finished(save);
-        if (!save.reopened && !checking) TakeLog.saved(save, save.clientNanos);
-        Retake.LOG.info("Save {}: the picture stood still for {} ms (slowest: {})", save.number, (Util.getNanos() - save.clientNanos) / 1_000_000, ClientState.slowest());
+        if (!save.reopened) {
+            standStill(client, save, Util.getMillis() - start);
+            if (!checking) TakeLog.saved(save, save.clientNanos, Util.getNanos());
+        }
+        Retake.LOG.info("Save {}: the picture stood still for {} ms ({})", save.number, (Util.getNanos() - save.clientNanos) / 1_000_000, ClientState.TIMING.finish("picture and notes"));
+        Hitches.watch("Save " + save.number);
+        ClientState.countLater(save.client);
+    }
+
+    /**
+     * Copying took a moment, and normally the game would catch up on it in one leap. Instead that moment never happened:
+     * the next frame carries on from the last one. The world waits for as long too, or it would run ahead of the screen.
+     */
+    private static void standStill(Minecraft client, Save save, long millis) {
+        FrameTimer.leaveOut(client.getDeltaTracker(), millis);
+        RealClock.shift(client, millis);
+        RealClock.runPatterns(save.patternClock);
+        save.client.restoreFades(client, millis);
+        Access.leaveOutMouse(client, millis);
+        IntegratedServer server = client.getSingleplayerServer();
+        if (alive(server)) server.execute(() -> Access.setTickStartTimeNanos(server, Access.tickStartTimeNanos(server) + millis * 1_000_000));
     }
 
     // ================================================================ rewinding
@@ -267,7 +296,7 @@ public final class Timeline {
         long worldBack = Util.getMillis();
         redraws = save.client.restore(client, save);
         if (inScreen) Access.catchUp(client, Retake.rewindKey);
-        Retake.LOG.info("Rewind to save {}: world {} ms, screen {} ms", save.number, worldBack - rewindStart, Util.getMillis() - worldBack);
+        Retake.LOG.info("Rewind to save {}: world {} ms ({}), screen {} ms ({})", save.number, worldBack - rewindStart, ServerState.TIMING, Util.getMillis() - worldBack, ClientState.TIMING);
         RealClock.shift(client, Util.getMillis() - save.client.savedMillis);
         RealClock.holdPatterns(save.patternClock);
         save.frameTimer.freezeOn(client.getDeltaTracker());
@@ -299,9 +328,13 @@ public final class Timeline {
         save.client.reapply(client);
         RealClock.shift(client, Util.getMillis() - save.client.savedMillis);
         if (resumeWaitFrames >= 0) {
+            if (!showing) Access.finishDrawing();
             // Chunks are handed out for redrawing a few per frame, so one quiet frame doesn't mean it's finished.
             quietFrames = Access.terrainReady(client.levelRenderer) ? quietFrames + 1 : 0;
-            boolean ready = showing || resumeWaitFrames++ >= (redraws ? MIN_WAIT_FRAMES : 1) && quietFrames >= (crossing ? QUIET_FRAMES * 2 : redraws ? QUIET_FRAMES : 2);
+            if (quietFrames <= 1) quietSince = Util.getMillis();
+            int calm = crossing ? 4 : 1;
+            boolean ready = showing || resumeWaitFrames++ >= (redraws ? MIN_WAIT_FRAMES : 1) && quietFrames >= QUIET_FRAMES * calm
+                    && (!redraws || Util.getMillis() - quietSince >= QUIET_MILLIS * calm) && SoundState.ready();
             if (ready || Util.getMillis() - resumeWaitStart > (crossing ? MAX_WAIT_CROSSING_MILLIS : MAX_WAIT_MILLIS)) {
                 if (client.gui.screen() != null) Access.catchUp(client, Retake.rewindKey);
                 if (!showing) shownNanos = Util.getNanos();
@@ -374,6 +407,7 @@ public final class Timeline {
         clientFrozen = false;
         frozenAt = null;
         SoundState.release(client);
+        Hitches.watch("Rewind to save " + save.number);
         if (!checking) TakeLog.rewound(save, rewindStartNanos, shownNanos, Util.getNanos());
         if (checking) Checker.afterResume(client, save);
     }

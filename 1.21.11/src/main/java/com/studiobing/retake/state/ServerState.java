@@ -3,7 +3,6 @@ package com.studiobing.retake.state;
 import java.util.Optional;
 import net.minecraft.world.PersistentStateType;
 import net.minecraft.util.math.Vec3d;
-import com.studiobing.retake.Retake;
 import com.studiobing.retake.Save;
 import com.studiobing.retake.copy.Copier;
 import com.studiobing.retake.copy.Together;
@@ -189,8 +188,11 @@ public final class ServerState {
     // ================================================================ restore
 
     /** Puts the whole server back. Runs on the server thread while the game is frozen. */
+    /** What the last rewind spent its time on. */
+    public static final Timing TIMING = new Timing();
+
     public void restore(MinecraftServer server, Save save) {
-        long start = System.nanoTime();
+        TIMING.start();
         Journals.restoring = save;
         unseen.clear();
         try {
@@ -200,15 +202,18 @@ public final class ServerState {
                 WorldJournal wj = save.journals.get(world);
                 if (wj != null) restoreWorld(world, wj, restore);
             }
+            TIMING.lap("chunks and blocks");
             restorePlayers(server, restore);
             for (ServerWorld world : server.getWorlds()) {
                 WorldJournal wj = save.journals.get(world);
                 if (wj != null) Access.waitForTicking(world, wj.tickingAtSave);
             }
+            TIMING.lap("chunks coming to life");
             for (ServerWorld world : server.getWorlds()) {
                 WorldJournal wj = save.journals.get(world);
                 if (wj != null) restoreTrackers(world, wj, restore);
             }
+            TIMING.lap("entities on screen");
             for (Snapshot r : roots) {
                 restore.root(r.node);
                 // The files may hold something newer by now, so it has to be written again.
@@ -217,6 +222,7 @@ public final class ServerState {
             for (ServerWorld world : server.getWorlds()) {
                 WorldJournal wj = save.journals.get(world);
                 if (wj != null) restoreStates(world, wj, restore);
+                LithiumLists.refresh(world);
             }
             for (PlayerSnap snap : players.values()) {
                 ServerPlayerEntity now = server.getPlayerManager().getPlayer(snap.player.getUuid());
@@ -237,7 +243,7 @@ public final class ServerState {
         } finally {
             Journals.restoring = null;
         }
-        Retake.LOG.debug("Server rewind took {} ms", (System.nanoTime() - start) / 1_000_000);
+        TIMING.lap("everything else");
     }
 
     private void restoreWorld(ServerWorld world, WorldJournal wj, Copier.Restore restore) {
@@ -251,6 +257,8 @@ public final class ServerState {
         for (long key : needed) Access.startLoading(world, ChunkPos.getPackedX(key), ChunkPos.getPackedZ(key));
         for (long key : needed) world.getChunk(ChunkPos.getPackedX(key), ChunkPos.getPackedZ(key));
         Access.waitForEntities(world, needed);
+
+        TIMING.lap("loading chunks");
 
         // 2. Blocks.
         for (var entry : wj.sections.long2ObjectEntrySet()) {

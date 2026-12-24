@@ -102,6 +102,9 @@ accessible field net/minecraft/client/render/WorldRenderer chunks Lnet/minecraft
 accessible field net/minecraft/client/render/LightmapTextureManager field_64675 Lnet/minecraft/util/math/random/Random;
 accessible field net/minecraft/client/Mouse x D
 accessible field net/minecraft/client/Mouse y D
+accessible field net/minecraft/client/Mouse cursorDeltaX D
+accessible field net/minecraft/client/Mouse cursorDeltaY D
+accessible field net/minecraft/client/Mouse lastTickTime D
 accessible field net/minecraft/client/gui/screen/Screen drawables Ljava/util/List;
 accessible field net/minecraft/client/gui/screen/Screen children Ljava/util/List;
 accessible field net/minecraft/client/gui/screen/Screen selectables Ljava/util/List;
@@ -131,6 +134,20 @@ accessible field net/minecraft/client/sound/SoundSystem soundsToPlayNextTick Lja
 accessible field net/minecraft/client/sound/SoundSystem sounds Lcom/google/common/collect/Multimap;
 accessible field net/minecraft/client/sound/SoundSystem volumes Lit/unimi/dsi/fastutil/objects/Object2FloatMap;
 accessible field net/minecraft/client/sound/Channel$SourceManager source Lnet/minecraft/client/sound/Source;
+accessible field net/minecraft/client/sound/SoundSystem ticks I
+accessible field net/minecraft/client/sound/AbstractSoundInstance sound Lnet/minecraft/client/sound/Sound;
+accessible field net/minecraft/client/sound/MusicTracker current Lnet/minecraft/client/sound/SoundInstance;
+accessible field net/minecraft/client/sound/MusicTracker volume F
+accessible field net/minecraft/client/sound/MusicTracker timeUntilNextSong I
+accessible field net/minecraft/client/sound/MusicTracker shownToast Z
+accessible field net/minecraft/client/world/ClientWorld worldEventHandler Lnet/minecraft/client/world/WorldEventHandler;
+accessible field net/minecraft/client/world/WorldEventHandler playingSongs Ljava/util/Map;
+accessible method net/minecraft/client/world/WorldEventHandler updateEntitiesForSong (Lnet/minecraft/world/World;Lnet/minecraft/util/math/BlockPos;Z)V
+accessible field net/minecraft/entity/player/PlayerEntity isSubmergedInWater Z
+accessible field net/minecraft/client/network/ClientPlayerEntity tickables Ljava/util/List;
+accessible field net/minecraft/client/sound/BiomeEffectSoundPlayer soundLoops Lit/unimi/dsi/fastutil/objects/Object2ObjectArrayMap;
+accessible field net/minecraft/client/sound/BiomeEffectSoundPlayer moodPercentage F
+accessible method net/minecraft/client/sound/AmbientSoundLoops$MusicLoop <init> (Lnet/minecraft/client/network/ClientPlayerEntity;Lnet/minecraft/sound/SoundEvent;)V
 
 accessible field net/minecraft/client/render/RenderTickCounter$Dynamic dynamicDeltaTicks F
 accessible field net/minecraft/client/render/RenderTickCounter$Dynamic tickProgress F
@@ -171,3 +188,7 @@ accessible field net/minecraft/client/particle/SpellParticle RANDOM Lnet/minecra
 accessible field net/minecraft/block/entity/EnchantingTableBlockEntity RANDOM Lnet/minecraft/util/math/random/Random;
 accessible field net/minecraft/client/network/message/MessageHandler lastProcessTime J
 accessible field net/minecraft/world/timer/stopwatch/StopwatchPersistentState stopwatches Ljava/util/Map;
+accessible field net/minecraft/server/world/ServerChunkManager ticketManager Lnet/minecraft/server/world/ChunkTicketManager;
+accessible field net/minecraft/server/world/ChunkTicketManager tickets Lit/unimi/dsi/fastutil/longs/Long2ObjectOpenHashMap;
+accessible class net/minecraft/world/chunk/PalettedContainer$Data
+accessible field net/minecraft/world/chunk/PalettedContainer data Lnet/minecraft/world/chunk/PalettedContainer$Data;

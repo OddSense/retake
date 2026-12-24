@@ -1,5 +1,6 @@
 package com.studiobing.retake.copy;
 
+import org.jspecify.annotations.Nullable;
 import sun.misc.Unsafe;
 
 import java.lang.reflect.Array;
@@ -10,6 +11,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +48,7 @@ public final class Copier {
     // ---------------------------------------------------------------- captured data
 
     /** One captured object. Subtypes hold that object's values. */
-    public abstract static sealed class Node permits Obj, Coll, MapN, Arr, Atom {
+    public abstract static sealed class Node permits Obj, Coll, MapN, Arr, Atom, Thru {
         public final Object target;
 
         Node(Object target) {
@@ -98,6 +100,16 @@ public final class Copier {
 
         Atom(Object target) {
             super(target);
+        }
+    }
+
+    /** Something that can't change itself, with copies of the things inside it that can. */
+    public static final class Thru extends Node {
+        final Node[] inside;
+
+        Thru(Object target, Node[] inside) {
+            super(target);
+            this.inside = inside;
         }
     }
 
@@ -188,6 +200,55 @@ public final class Copier {
         }
     }
 
+    /** Every number in {@code o} that {@code as}, its class or one above it, knows about. For the notes of a save. */
+    public static long[] numbers(Object o, Class<?> as) {
+        FieldInfo[] fields = layout(as).prims;
+        long[] out = new long[fields.length];
+        for (int i = 0; i < out.length; i++) out[i] = readPrim(o, fields[i]);
+        return out;
+    }
+
+    /** The first thing of this type that {@code o} points at, other than {@code but}. */
+    public static <T> @Nullable T firstOf(Object o, Class<T> type, @Nullable Object but) {
+        for (FieldInfo f : layout(o.getClass()).refs) {
+            Object v = U.getObject(o, f.offset);
+            if (v != but && type.isInstance(v)) return type.cast(v);
+        }
+        return null;
+    }
+
+    /** Puts them back into another object. Returns false if they came from a version that had other ones. */
+    public static boolean setNumbers(Object o, Class<?> as, long[] numbers) {
+        FieldInfo[] fields = layout(as).prims;
+        if (numbers == null || fields.length != numbers.length) return false;
+        for (int i = 0; i < numbers.length; i++) writePrim(o, fields[i], numbers[i]);
+        return true;
+    }
+
+    /** How many things a copy is made of, and which other mods they came from. */
+    public static String count(Collection<Node> roots) {
+        Set<Node> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        java.util.ArrayDeque<Object> next = new java.util.ArrayDeque<>(roots);
+        Map<String, Integer> mods = new java.util.TreeMap<>();
+        while (!next.isEmpty()) {
+            if (!(next.poll() instanceof Node node) || !seen.add(node)) continue;
+            String[] name = node.target.getClass().getName().split("\\.");
+            String from = name.length < 3 ? "" : name[0] + "." + name[1];
+            if (!from.isEmpty() && !name[0].startsWith("java") && !from.equals("net.minecraft") && !from.equals("it.unimi") && !from.equals("com.google")
+                    && !from.equals("com.mojang")) mods.merge(from, 1, Integer::sum);
+            Object[][] inside = switch (node) {
+                case Obj o -> new Object[][]{o.refs};
+                case Coll l -> new Object[][]{l.elems};
+                case MapN m -> new Object[][]{m.keys, m.vals};
+                case Arr a -> new Object[][]{a.data instanceof Object[] all ? all : null};
+                case Atom a -> new Object[][]{{a.ref}};
+                case Thru t -> new Object[][]{t.inside};
+            };
+            for (Object[] all : inside) if (all != null) for (Object o : all) if (o instanceof Node) next.add(o);
+        }
+        return seen.size() + " things" + (mods.isEmpty() ? "" : ", of other mods " + mods);
+    }
+
     // ---------------------------------------------------------------- capture
 
     /** Stored in place of a field the capture was told to leave alone; restoring leaves that field as it is. */
@@ -258,8 +319,40 @@ public final class Copier {
             if (v == null) return null;
             Node existing = seen.get(v);
             if (existing != null) return existing;
-            if (Rules.kind(v) != Rules.Kind.OWNED) return v;
-            return build(v);
+            return switch (Rules.kind(v)) {
+                case OWNED -> build(v);
+                case THROUGH -> through(v);
+                default -> v;
+            };
+        }
+
+        /** The thing itself if nothing inside it can change, which is most of them. */
+        private Object through(Object v) {
+            if (v instanceof Optional<?> o) {
+                if (!(value(o.get()) instanceof Node in)) return v;
+                Thru t = new Thru(v, new Node[]{in});
+                seen.put(v, t);
+                return t;
+            }
+            Node[] inside = null;
+            int n = 0;
+            Field[] fields = Rules.lambdaFields(v.getClass());
+            for (int i = 0; i < fields.length; i++) {
+                Object in;
+                try {
+                    // The fast way in doesn't work on these classes.
+                    in = fields[i].get(v);
+                } catch (IllegalAccessException e) {
+                    continue;
+                }
+                if (in == null || !Rules.insideLambda(in) || !(value(in) instanceof Node child)) continue;
+                if (inside == null) inside = new Node[fields.length];
+                inside[n++] = child;
+            }
+            if (n == 0) return v;
+            Thru t = new Thru(v, n == inside.length ? inside : java.util.Arrays.copyOf(inside, n));
+            seen.put(v, t);
+            return t;
         }
 
         private Node build(Object o) {
@@ -362,6 +455,9 @@ public final class Copier {
                 case MapN m -> map(m, dest);
                 case Arr a -> arr(a, dest);
                 case Atom a -> atom(a, dest);
+                case Thru t -> {
+                    for (Node in : t.inside) into(in, in.target);
+                }
             }
         }
 
@@ -384,7 +480,9 @@ public final class Copier {
                 if (v == KEEP) continue;
                 Object cur = U.getObject(dest, f.offset);
                 if (v instanceof Node child) {
-                    Object use = f.isFinal && cur != null && cur.getClass() == child.target.getClass() ? cur : child.target;
+                    // What's inside a Thru is written back into itself, so the wrapper has to be the one it was taken from.
+                    Object use = f.isFinal && cur != null && cur.getClass() == child.target.getClass()
+                            && !(child instanceof Thru) ? cur : child.target;
                     into(child, use);
                     if (cur != use) U.putObject(dest, f.offset, use);
                 } else if (cur != v) {
@@ -540,6 +638,14 @@ public final class Copier {
                     Atom y = (Atom) b;
                     if (x.prim != y.prim) lines.add(path + ": " + x.prim + " -> " + y.prim);
                     ref(path + ".get()", x.ref, y.ref);
+                }
+                case Thru x -> {
+                    Thru y = (Thru) b;
+                    if (x.inside.length != y.inside.length) {
+                        lines.add(path + ": changed shape");
+                        return;
+                    }
+                    for (int i = 0; i < x.inside.length && !full(); i++) ref(path + "(" + i + ")", x.inside[i], y.inside[i]);
                 }
             }
         }
