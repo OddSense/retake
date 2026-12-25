@@ -202,3 +202,28 @@ accessible field net/minecraft/client/network/ClientPlayerEntity lastYawClient F
 accessible field net/minecraft/client/network/ClientPlayerEntity lastPitchClient F
 accessible method net/minecraft/item/BlockItem getPlacementState (Lnet/minecraft/item/ItemPlacementContext;)Lnet/minecraft/block/BlockState;
 accessible method net/minecraft/item/Item raycast (Lnet/minecraft/world/World;Lnet/minecraft/entity/player/PlayerEntity;Lnet/minecraft/world/RaycastContext$FluidHandling;)Lnet/minecraft/util/hit/BlockHitResult;
+
+# ---- friends in the world
+accessible field net/minecraft/server/world/ServerChunkLoadingManager$EntityTracker listeners Ljava/util/Set;
+accessible field net/minecraft/server/world/ServerChunkLoadingManager$EntityTracker entry Lnet/minecraft/server/network/EntityTrackerEntry;
+accessible field net/minecraft/server/world/ServerChunkLoadingManager$EntityTracker entity Lnet/minecraft/entity/Entity;
+accessible method net/minecraft/server/world/ServerChunkLoadingManager$EntityTracker <init> (Lnet/minecraft/server/world/ServerChunkLoadingManager;Lnet/minecraft/entity/Entity;IIZ)V
+accessible method net/minecraft/server/world/ServerChunkLoadingManager sendWatchPackets (Lnet/minecraft/server/network/ServerPlayerEntity;)V
+accessible field net/minecraft/server/network/ChunkDataSender chunks Lit/unimi/dsi/fastutil/longs/LongSet;
+accessible field net/minecraft/server/network/ServerWaypointHandler trackers Lcom/google/common/collect/Table;
+accessible field net/minecraft/server/network/ServerWaypointHandler players Ljava/util/Set;
+accessible field net/minecraft/server/network/ServerCommonNetworkHandler keepAliveId J
+accessible field net/minecraft/server/network/ServerPlayNetworkHandler dead Z
+accessible method net/minecraft/server/network/ServerPlayNetworkHandler markRespawned ()V
+accessible field net/minecraft/server/PlayerManager statisticsMap Ljava/util/Map;
+accessible field net/minecraft/server/PlayerManager advancementTrackers Ljava/util/Map;
+accessible method net/minecraft/server/PlayerManager sendScoreboard (Lnet/minecraft/scoreboard/ServerScoreboard;Lnet/minecraft/server/network/ServerPlayerEntity;)V
+accessible method net/minecraft/server/PlayerManager savePlayerData (Lnet/minecraft/server/network/ServerPlayerEntity;)V
+accessible field net/minecraft/entity/data/DataTracker entries [Lnet/minecraft/entity/data/DataTracker$Entry;
+accessible field net/minecraft/entity/Entity passengerList Lcom/google/common/collect/ImmutableList;
+accessible field net/minecraft/entity/Entity vehicle Lnet/minecraft/entity/Entity;
+accessible field net/minecraft/entity/Entity removalReason Lnet/minecraft/entity/Entity$RemovalReason;
+accessible field net/minecraft/entity/boss/WitherEntity bossBar Lnet/minecraft/entity/boss/ServerBossBar;
+accessible field net/minecraft/entity/boss/dragon/EnderDragonFight bossBar Lnet/minecraft/entity/boss/ServerBossBar;
+accessible field net/minecraft/village/raid/Raid bar Lnet/minecraft/entity/boss/ServerBossBar;
+accessible field net/minecraft/village/raid/RaidManager raids Lit/unimi/dsi/fastutil/ints/Int2ObjectMap;

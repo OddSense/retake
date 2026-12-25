@@ -9,8 +9,10 @@ import org.jspecify.annotations.Nullable;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.client.renderer.texture.DynamicTexture;
@@ -36,9 +38,14 @@ public final class Save {
 
     /** Packets the client had received but not handled yet when it was saved. */
     public final List<Pending> toClient = new ArrayList<>();
-    /** Packets the server handled after its save but that the client sent before its own. */
-    public final List<Pending> toServer = new ArrayList<>();
+    /** Packets the server handled after its save but that the client sent before its own. Friends' ones can still come in while yours are complete. */
+    public final List<Pending> toServer = Collections.synchronizedList(new ArrayList<>());
     public volatile boolean toServerDone;
+
+    /** Friends whose game has a copy too, and ones that were asked to make one and haven't answered yet (see {@link Party}). */
+    final Set<PacketListener> copied = ConcurrentHashMap.newKeySet(), asked = ConcurrentHashMap.newKeySet();
+    /** When they were asked. */
+    long askedAt;
 
     /** When each half was taken, on the game's own clock (nanoseconds). */
     public long serverNanos;
@@ -70,7 +77,7 @@ public final class Save {
     /** The frame timer at the save, so the frozen frame and the first frame after it match the recording. */
     public @Nullable FrameTimer frameTimer;
     /** Movement and click keys held at the save, to show on its picture. */
-    public java.util.Set<net.minecraft.client.KeyMapping> heldKeys = java.util.Set.of();
+    public Set<net.minecraft.client.KeyMapping> heldKeys = Set.of();
 
     /** The name it was given, or null while it's just "Save 3". */
     public volatile @Nullable String name;
@@ -138,6 +145,7 @@ public final class Save {
 
     void release() {
         released = true;
+        Party.forget(this);
         if (thumbnail != null) {
             thumbnail.close();
             thumbnail = null;

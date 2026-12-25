@@ -1,10 +1,12 @@
 package com.studiobing.retake.mixin.client;
 
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
+import com.mojang.blaze3d.platform.InputConstants;
 import com.studiobing.retake.Checker;
 import com.studiobing.retake.Cinematic;
 import com.studiobing.retake.CinematicCursor;
 import com.studiobing.retake.Curtain;
+import com.studiobing.retake.Follower;
 import com.studiobing.retake.SlowMotion;
 import com.studiobing.retake.Timeline;
 import net.minecraft.client.Minecraft;
@@ -22,13 +24,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class MouseMixin {
     @Inject(method = "turnPlayer", at = @At("HEAD"), cancellable = true)
     private void retake$noLook(double timeDelta, CallbackInfo ci) {
-        if (Timeline.clientFrozen || Curtain.up() || Checker.holdInput()) ci.cancel();
+        if (Timeline.clientFrozen || Follower.held() || Curtain.up() || Checker.holdInput()) ci.cancel();
     }
 
     /** A screen that was open at the save can be back already while the game is still held. */
     @Inject(method = "onButton", at = @At("HEAD"), cancellable = true)
     private void retake$noClick(long window, MouseButtonInfo input, int action, CallbackInfo ci) {
-        if ((Timeline.clientFrozen || Curtain.up()) && action == GLFW.GLFW_PRESS && Minecraft.getInstance().screen != null) ci.cancel();
+        if (action != GLFW.GLFW_PRESS) return;
+        Timeline.onPress(InputConstants.Type.MOUSE.getOrCreate(input.button()));
+        Minecraft client = Minecraft.getInstance();
+        if ((Timeline.clientFrozen || Curtain.up()) && client.screen != null || Follower.handsOff(client)) ci.cancel();
     }
 
     /** The hidden loading screens would make the cursor pop up over the picture. */
@@ -39,7 +44,8 @@ public abstract class MouseMixin {
 
     @Inject(method = "onScroll", at = @At("HEAD"), cancellable = true)
     private void retake$noScroll(long window, double horizontal, double vertical, CallbackInfo ci) {
-        if (Timeline.clientFrozen || Curtain.up()) ci.cancel();
+        Minecraft client = Minecraft.getInstance();
+        if (Timeline.clientFrozen || Curtain.up() || Follower.held() && client.screen == null || Follower.handsOff(client)) ci.cancel();
     }
 
     @ModifyExpressionValue(method = "turnPlayer", at = @At(value = "FIELD",

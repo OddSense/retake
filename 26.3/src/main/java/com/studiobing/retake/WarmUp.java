@@ -37,16 +37,24 @@ final class WarmUp {
     static void tick(Minecraft client) {
         if (ticksLeft < 0 || ticksLeft-- > 0) return;
         IntegratedServer server = client.getSingleplayerServer();
-        if (server == null) return;
-        Thumbnails.practice(client);
+        if (server == null && !Follower.on()) return;
         List<Consumer<Copier.Capture>> targets = new ArrayList<>(ClientState.everything(client));
+        if (server == null) {
+            start(targets);
+            return;
+        }
+        Thumbnails.practice(client);
         server.execute(() -> {
             targets.addAll(ServerState.everything(server));
-            Thread t = new Thread(() -> practice(targets), "Retake warm-up");
-            t.setDaemon(true);
-            t.setPriority(Thread.MIN_PRIORITY);
-            t.start();
+            start(targets);
         });
+    }
+
+    private static void start(List<Consumer<Copier.Capture>> targets) {
+        Thread t = new Thread(() -> practice(targets), "Retake warm-up");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
     }
 
     private static void practice(List<Consumer<Copier.Capture>> targets) {

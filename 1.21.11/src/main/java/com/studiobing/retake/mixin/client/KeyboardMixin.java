@@ -3,6 +3,7 @@ package com.studiobing.retake.mixin.client;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.studiobing.retake.Curtain;
+import com.studiobing.retake.Follower;
 import com.studiobing.retake.Retake;
 import com.studiobing.retake.ScreenKeys;
 import com.studiobing.retake.Timeline;
@@ -11,6 +12,7 @@ import net.minecraft.client.input.CharInput;
 import net.minecraft.client.Keyboard;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.input.KeyInput;
+import net.minecraft.client.util.InputUtil;
 import org.lwjgl.glfw.GLFW;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -26,7 +28,9 @@ public abstract class KeyboardMixin {
     @Inject(method = "onKey", at = @At("HEAD"), cancellable = true)
     private void retake$onePress(long window, int action, KeyInput input, CallbackInfo ci) {
         MinecraftClient client = MinecraftClient.getInstance();
-        if ((Timeline.clientFrozen && client.currentScreen != null || Curtain.up()) && action != GLFW.GLFW_RELEASE) {
+        boolean escape = input.key() == GLFW.GLFW_KEY_ESCAPE;
+        if (action == GLFW.GLFW_PRESS) Timeline.onPress(InputUtil.fromKeyCode(input));
+        if ((Timeline.clientFrozen && (client.currentScreen != null || escape) || Follower.handsOff(client) && !escape || Curtain.up()) && action != GLFW.GLFW_RELEASE) {
             ci.cancel();
             return;
         }

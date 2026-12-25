@@ -1,6 +1,7 @@
 package com.studiobing.retake;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.studiobing.retake.state.Access;
 import com.studiobing.retake.state.Luck;
 import com.studiobing.retake.ui.SavesScreen;
 import net.fabricmc.api.ClientModInitializer;
@@ -21,7 +22,8 @@ import org.slf4j.LoggerFactory;
  * Retake: save a moment, rewind to it, and carry on so smoothly nobody watching a recording can tell.
  *
  * <p>Five keys: Save (I), Rewind (O, hold to look at the saved frame first), Rewind Seconds (comma, holds the same way), Saves
- * (L, the menu of every save) and Toggle Slow Motion (B). Singleplayer only, because rewinding needs both the world and your game in the same program.
+ * (L, the menu of every save) and Toggle Slow Motion (B). Only in a world you opened yourself, because rewinding needs both the
+ * world and your game in the same program. Friends in it go along (see {@link Party}), and in theirs the keys do nothing.
  */
 public final class Retake implements ClientModInitializer {
     public static final String ID = "retake";
@@ -48,7 +50,8 @@ public final class Retake implements ClientModInitializer {
             int left = worldsJoined;
             client.execute(() -> {
                 // Might only run once the next world is already open, whose saves have to stay.
-                if (left == worldsJoined) leaveWorld();
+                if (left != worldsJoined) return;
+                leaveWorld();
             });
         });
         ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> {
@@ -79,11 +82,13 @@ public final class Retake implements ClientModInitializer {
         Luck.onRenderThread();
         Hitches.onFrame();
         Curtain.onFrame(client);
+        Party.onFrame();
         ScreenKeys.onFrame(client);
         MenuHold.onFrame(client);
         if (client.level != null) {
             GameClock.onFrame(client);
             onKeys(client);
+            Follower.onFrame(client);
             Timeline.onFrameStart(client);
             Checker.onFrame(client);
         }
@@ -111,6 +116,11 @@ public final class Retake implements ClientModInitializer {
 
     /** Every frame and not every tick, because in slow motion the next one of those can be a whole second away. */
     private static void onKeys(Minecraft client) {
+        if (!Party.inCharge(client)) {
+            // Or all of them would happen at once in the next world.
+            for (KeyMapping key : keys()) Access.forgetPresses(key);
+            return;
+        }
         if (Timeline.isFrozen() || Curtain.up() || Checker.active()) return;
         while (saveKey.consumeClick()) Timeline.requestSave(client);
         while (rewindKey.consumeClick()) rewindToLast();
@@ -123,17 +133,19 @@ public final class Retake implements ClientModInitializer {
 
     static void rewindToLast() {
         Save save = Saves.current();
-        if (save != null) Timeline.requestRewind(save);
+        if (save != null) Timeline.requestRewind(save, false);
     }
 
-    /** Opens a rewind chosen in the saves menu. */
+    /** A rewind chosen in the saves menu. There's no key to hold for it, so the saved frame stays until something is pressed. */
     public static void rewindTo(Minecraft client, Save save) {
-        Timeline.requestRewind(save);
+        Timeline.requestRewind(save, true);
     }
 
     private static void leaveWorld() {
+        Follower.reset();
         Timeline.reset();
         Saves.clear();
+        Party.clear();
         // A rewind to before the world was closed leaves it too, but that's none of the player's business.
         if (!Curtain.up()) SlowMotion.off();
     }

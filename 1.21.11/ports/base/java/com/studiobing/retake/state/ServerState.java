@@ -1,19 +1,29 @@
 package com.studiobing.retake.state;
 
 import java.util.Optional;
+import com.studiobing.retake.Party;
 import com.studiobing.retake.Save;
 import com.studiobing.retake.copy.Copier;
 import com.studiobing.retake.copy.Together;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.network.chat.RemoteChatSession;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
 import net.minecraft.server.level.ChunkResult;
+import net.minecraft.server.level.ClientInformation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.Stopwatches;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.ChunkPos;
@@ -38,12 +48,16 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
 /**
  * The server half of a save: every dimension's world state, every loaded entity and what the server's entity tracker
  * last told your game about it, every player, and the server-wide pieces (scoreboard, boss bars, tick rate, the
  * numbering of new entities).
+ *
+ * <p>Friends make it less simple: by the time of a rewind some may have come and others gone, and not everyone's game goes
+ * back by itself (see {@link Party}). Whoever wasn't here at the save goes back to how they came in.
  *
  * <p>Runs on the server thread, between two ticks.
  */
@@ -61,9 +75,19 @@ public final class ServerState {
     public record Snapshot(String name, Copier.Node node, Object target, @Nullable Set<Object> skip) {
     }
 
+    /**
+     * @param connection the one they were on. If they left and came back since, it's another one
+     * @param id         the number everyone's game knew them by
+     * @param tracker    what other players' games were last told about them, or null if there were none
+     * @param seen       the chunks their game had, if they aren't you
+     */
     private record PlayerSnap(ServerPlayer player, ServerLevel world, Copier.Node node, Copier.Node handler,
+                              ServerGamePacketListenerImpl connection, int id, Copier.@Nullable Node tracker, LongSet seen,
                               SectionPos watched, Vec3 pos, float yaw, float pitch) {
     }
+
+    /** How everyone but you was when they came in. */
+    private static final Map<UUID, PlayerSnap> ARRIVED = new ConcurrentHashMap<>();
 
     // ================================================================ capture
 
@@ -93,18 +117,55 @@ public final class ServerState {
             save.journals.put(world, wj);
             s.captureWorld(world, wj, capture);
         }
-        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
-            s.players.put(p.getUUID(), new PlayerSnap(p, p.level(), capture.root(p, Access.playerSkips(p)),
-                    capture.root(p.connection), p.getLastSectionPos(), p.position(), p.getYRot(), p.getXRot()));
-        }
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) s.players.put(p.getUUID(), copyPlayer(p, capture));
         s.addServerRoots(server, capture, s.roots);
         lastSize = capture.nodeCount();
         for (Snapshot r : s.roots) s.copies.add(r.node);
         for (PlayerSnap p : s.players.values()) {
             s.copies.add(p.node);
             s.copies.add(p.handler);
+            if (p.tracker != null) s.copies.add(p.tracker);
         }
         return s;
+    }
+
+    private static PlayerSnap copyPlayer(ServerPlayer p, Copier.Capture capture) {
+        ServerLevel world = p.level();
+        Object tracker = Party.any() ? Access.trackers(world.getChunkSource().chunkMap).get(p.getId()) : null;
+        return new PlayerSnap(p, world, capture.root(p, Access.playerSkips(p)), capture.root(p.connection), p.connection, p.getId(),
+                tracker == null ? null : new Copier.Capture().root(tracker),
+                Party.isHost(p.connection) ? LongSets.EMPTY_SET : Access.chunksSent(p),
+                p.getLastSectionPos(), p.position(), p.getYRot(), p.getXRot());
+    }
+
+    /** Server thread: a friend just came in. */
+    public static void arrived(ServerPlayer player) {
+        ARRIVED.put(player.getUUID(), copyPlayer(player, new Copier.Capture()));
+    }
+
+    /** They left again. */
+    public static void left(UUID player) {
+        ARRIVED.remove(player);
+    }
+
+    public static void allLeft() {
+        ARRIVED.clear();
+    }
+
+    /** What everyone who's here now goes back to. */
+    private List<PlayerSnap> here(MinecraftServer server) {
+        List<PlayerSnap> here = new ArrayList<>();
+        for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+            PlayerSnap snap = players.get(p.getUUID());
+            if (snap == null) snap = ARRIVED.get(p.getUUID());
+            if (snap != null) here.add(snap);
+        }
+        return here;
+    }
+
+    /** Whether anyone but you is here, or was at the save. */
+    private boolean together() {
+        return Party.any() || players.size() > 1;
     }
 
     /** Hands out every copy in here, once. */
@@ -212,13 +273,14 @@ public final class ServerState {
         unseen.clear();
         try {
             Copier.Restore restore = new Copier.Restore();
-            bringPlayersBack(server);
+            List<PlayerSnap> here = here(server);
+            bringPlayersBack(server, here);
             for (ServerLevel world : server.getAllLevels()) {
                 WorldJournal wj = save.journals.get(world);
                 if (wj != null) restoreWorld(world, wj, restore);
             }
             TIMING.lap("chunks and blocks");
-            restorePlayers(server, restore);
+            restorePlayers(here, restore);
             for (ServerLevel world : server.getAllLevels()) {
                 WorldJournal wj = save.journals.get(world);
                 if (wj != null) Access.waitForTicking(world, wj.tickingAtSave);
@@ -227,6 +289,11 @@ public final class ServerState {
             for (ServerLevel world : server.getAllLevels()) {
                 WorldJournal wj = save.journals.get(world);
                 if (wj != null) restoreTrackers(world, wj, restore);
+            }
+            if (together()) {
+                restorePlayerTrackers(server, here, restore);
+                sendHome(server, restore);
+                Access.fixRiding(server);
             }
             TIMING.lap("entities on screen");
             for (Snapshot r : roots) {
@@ -239,10 +306,7 @@ public final class ServerState {
                 if (wj != null) restoreStates(world, wj, restore);
                 LithiumLists.refresh(world);
             }
-            for (PlayerSnap snap : players.values()) {
-                ServerPlayer now = server.getPlayerList().getPlayer(snap.player.getUUID());
-                if (now != null) Access.watchAdvancements(server, now);
-            }
+            for (PlayerSnap snap : here) Access.watchAdvancements(server, snap.player);
             Access.setServerTicks(server, ticks);
             Access.setTicksUntilAutosave(server, ticksUntilAutosave);
             Access.setNextEntityId(nextEntityId);
@@ -377,17 +441,18 @@ public final class ServerState {
      * <p>The game makes a new player object for every respawn. The one from the save takes its place again, instead of
      * the new one being filled with what the old one had: the slots of an inventory screen, among others, hold on to
      * the inventory they were made for. Mixing the two leaves you with items you can see but not use, and the other way
-     * around.
+     * around. The same goes for someone who left and came back.
      */
-    private void bringPlayersBack(MinecraftServer server) {
-        for (PlayerSnap snap : players.values()) {
+    private static void bringPlayersBack(MinecraftServer server, List<PlayerSnap> here) {
+        for (PlayerSnap snap : here) {
             ServerPlayer now = server.getPlayerList().getPlayer(snap.player.getUUID());
-            if (now == null) continue;
             ServerPlayer then = snap.player;
             if (now == then && now.level() == snap.world && !now.isRemoved()) continue;
             if (!now.isRemoved()) now.level().removePlayerImmediately(now, Entity.RemovalReason.CHANGED_DIMENSION);
             if (now != then) Access.replacePlayer(server, now, then);
             then.unsetRemoved();
+            // The one their own game knows them by. It's a new one each time they come in.
+            then.setId(now.getId());
             then.setServerLevel(snap.world);
             then.snapTo(snap.pos, snap.yaw, snap.pitch);
             snap.world.addDuringTeleport(then);
@@ -406,13 +471,27 @@ public final class ServerState {
         for (ScheduledTick<Fluid> tick : t.fluids()) fluids.schedule(tick);
     }
 
-    private void restorePlayers(MinecraftServer server, Copier.Restore restore) {
-        for (PlayerSnap snap : players.values()) {
-            ServerPlayer now = server.getPlayerList().getPlayer(snap.player.getUUID());
-            if (now == null) continue;
+    private static void restorePlayers(List<PlayerSnap> here, Copier.Restore restore) {
+        for (PlayerSnap snap : here) {
+            ServerPlayer now = snap.player;
+            int id = now.getId();
+            ClientInformation options = now.clientInformation();
+            RemoteChatSession session = now.getChatSession();
             SectionPos before = now.getLastSectionPos();
             restore.root(snap.node);
+            if (now.getId() != id) now.setId(id);
+            if (!Party.exact(now.connection)) {
+                // Their game stays as it is and gets told what's different, so what the two agreed on still counts.
+                now.updateOptions(options);
+                now.setChatSession(session);
+                now.setLastSectionPos(before);
+                Access.updateSection(now);
+                snap.world.getChunkSource().chunkMap.move(now);
+                continue;
+            }
+            Runnable keepAlive = Access.keepAlive(now.connection);
             restore.root(snap.handler);
+            keepAlive.run();
 
             // The server's idea of which chunks your game has follows your position: move it back with you, then
             // put back exactly what it believed at the save.
@@ -443,6 +522,29 @@ public final class ServerState {
         }
     }
 
+    /** What everyone's game was told about the other players. */
+    private static void restorePlayerTrackers(MinecraftServer server, List<PlayerSnap> here, Copier.Restore restore) {
+        for (PlayerSnap snap : here) {
+            Object tracker = Access.trackers(snap.world.getChunkSource().chunkMap).get(snap.player.getId());
+            if (tracker == null) continue;
+            if (snap.tracker != null && snap.id == snap.player.getId()) restore.into(snap.tracker, tracker);
+            else unseen.add(new Unseen(snap.world, snap.player, Access.freshPlayerTracker(snap.world, snap.player)));
+        }
+        // Only games that went back by themselves show what everyone was shown at the save.
+        for (ServerLevel world : server.getAllLevels()) {
+            for (Object tracker : Access.trackers(world.getChunkSource().chunkMap).values()) Access.forgetListeners(tracker, listener -> !Party.exact(listener));
+        }
+    }
+
+    /** Whoever was here at the save and has left since: when they come back, they have what they had at the save. */
+    private void sendHome(MinecraftServer server, Copier.Restore restore) {
+        for (PlayerSnap snap : players.values()) {
+            if (server.getPlayerList().getPlayer(snap.player.getUUID()) != null) continue;
+            restore.root(snap.node);
+            Access.sendHome(server, snap.player);
+        }
+    }
+
     // ================================================================ entities that weren't there at the save
 
     private record Unseen(ServerLevel world, Entity entity, @Nullable Object tracker) {
@@ -457,15 +559,43 @@ public final class ServerState {
      * Sends the chunks a player should see but doesn't have. A chunk is normally sent once, when it finishes loading. If
      * that was after the save, the rewind took it off the screen again while the world still counts it as sent.
      */
-    public static void sendMissingChunks(MinecraftServer server, LongSet onScreen) {
+    public void sendMissingChunks(MinecraftServer server, LongSet onScreen) {
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            // Everyone else's game was just told about its chunks.
+            PlayerSnap snap = players.get(player.getUUID());
+            if (snap == null || !Party.exact(player.connection)) continue;
+            LongSet there = Party.isHost(player.connection) ? onScreen : snap.seen;
             ChunkMap manager = player.level().getChunkSource().chunkMap;
             player.getChunkTrackingView().forEach(pos -> {
-                if (onScreen.contains(pos.toLong())) return;
+                if (there.contains(pos.toLong())) return;
                 LevelChunk chunk = manager.getChunkToSend(pos.toLong());
                 if (chunk != null) player.connection.chunkSender.markChunkPendingToSend(chunk);
             });
         }
+    }
+
+    /** Tells the games that went back by themselves who has come and gone since. For them nobody has. */
+    public void introduce(MinecraftServer server) {
+        List<ServerPlayer> now = server.getPlayerList().getPlayers();
+        List<UUID> left = new ArrayList<>();
+        IntList numbers = new IntArrayList();
+        List<ServerPlayer> came = new ArrayList<>();
+        for (PlayerSnap snap : players.values()) {
+            ServerPlayer player = server.getPlayerList().getPlayer(snap.player.getUUID());
+            if (player == null) left.add(snap.player.getUUID());
+            if (player == null || player.getId() != snap.id) numbers.add(snap.id);
+        }
+        for (ServerPlayer player : now) {
+            PlayerSnap snap = players.get(player.getUUID());
+            if (snap == null || snap.connection != player.connection) came.add(player);
+        }
+        for (ServerPlayer player : now) {
+            if (!Party.exact(player.connection)) continue;
+            if (!numbers.isEmpty()) player.connection.send(new ClientboundRemoveEntitiesPacket(numbers));
+            if (!left.isEmpty()) player.connection.send(new ClientboundPlayerInfoRemovePacket(left));
+            if (!came.isEmpty()) player.connection.send(ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(came));
+        }
+        Access.startLocatorBarOver(server, players.keySet());
     }
 
     /** The game is carrying on: anything sent from here on reaches your screen, so show the entities it's missing. */

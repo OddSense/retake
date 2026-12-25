@@ -51,9 +51,12 @@ final class Trail {
         if (last == null || GameClock.read(client) - last.at >= spacing()) Timeline.requestQuiet(client);
     }
 
+    /** Marks the number of a quiet save. */
+    static final int QUIET = 0x8000;
+
     /** A number for the next one. The real ones count from the other end, and never get this far. */
     static int nextNumber() {
-        return 0x8000 | made++ & 0x7FFF;
+        return QUIET | made++ & QUIET - 1;
     }
 
     /** Ticks from one to the next. On a slow computer, or in a huge world, they're further apart. */
@@ -135,7 +138,7 @@ final class Trail {
             if (save != null) Retake.LOG.info("Rewind by {} seconds: to {} from {} seconds ago", Settings.rewindSeconds(), save,
                     Math.round((now - save.at) * 100 / TICKS_A_SECOND) / 100.0);
             return save;
-        }, Retake.secondsKey);
+        }, Retake.secondsKey, false);
     }
 
     /**

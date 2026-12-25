@@ -52,6 +52,7 @@ public final class Curtain {
     private static Stage stage = Stage.DOWN;
     private static @Nullable Save target;
     private static int number;
+    private static boolean stays;
     /** The files are being swapped right now, inside of a frame. */
     private static boolean working;
     private static long start;
@@ -88,8 +89,10 @@ public final class Curtain {
         return serverHeld;
     }
 
-    static void rewind(Save save) {
+    /** @param stay whether the saved frame stays until something is pressed */
+    static void rewind(Save save, boolean stay) {
         if (stage != Stage.DOWN) return;
+        stays = stay;
         Minecraft client = Minecraft.getInstance();
         start = stageStart = shownAt = Util.getMillis();
         startNanos = Util.getNanos();
@@ -265,9 +268,9 @@ public final class Curtain {
                     TakeLog.rewound(save, startNanos, lifted, lifted, lifted);
                 }
                 if (reopened != null) Access.catchUp(client, Retake.rewindKey);
-                // Still holding the key: look at the saved frame, like with any other rewind.
-                if (save != null && save.complete() && client.gui.screen() == reopened && Access.reallyPressed(Retake.rewindKey)) {
-                    Timeline.requestRewind(save);
+                // Picked from the menu, or still holding the key: look at the saved frame, like with any other rewind.
+                if (save != null && save.complete() && client.gui.screen() == reopened && (stays || Access.reallyPressed(Retake.rewindKey))) {
+                    Timeline.requestRewind(save, stays);
                 }
             }
             default -> {

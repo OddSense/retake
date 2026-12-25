@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import com.llamalad7.mixinextras.injector.v2.WrapWithCondition;
 import com.mojang.renderpearl.api.device.GpuSurface;
 import com.studiobing.retake.Curtain;
+import com.studiobing.retake.Follower;
 import com.studiobing.retake.MenuHold;
 import com.studiobing.retake.Retake;
 import com.studiobing.retake.SlowMotion;
@@ -17,7 +18,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** The start of every frame, and the freeze: no ticks, no input, and the frame timer held on the saved frame. */
+/** The start of every frame, the pause, and the freeze: no ticks, no input, and the frame timer held on the saved frame. */
 @Mixin(Minecraft.class)
 public abstract class MinecraftClientMixin {
     @Shadow
@@ -31,12 +32,17 @@ public abstract class MinecraftClientMixin {
     @ModifyArg(method = "runTick", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/client/DeltaTracker$Timer;updatePauseState(Z)V"))
     private boolean retake$holdFrameTimer(boolean paused) {
-        if (!Timeline.clientFrozen) {
-            MenuHold.onClock((Minecraft) (Object) this, paused);
-            return paused;
-        }
-        this.pause = true;
-        return true;
+        boolean held = Follower.held();
+        if (Timeline.clientFrozen || held) this.pause = true;
+        if (!Timeline.clientFrozen) MenuHold.onClock((Minecraft) (Object) this, paused || held);
+        return paused || held || Timeline.clientFrozen;
+    }
+
+    /** With friends in the world the game doesn't pause it for a menu. For ours it does. */
+    @ModifyExpressionValue(method = "runTick", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/client/server/IntegratedServer;isPublished()Z"))
+    private boolean retake$pauseForAll(boolean remote) {
+        return remote && !MenuHold.on();
     }
 
     /** Keeps the last picture up while a rewind redraws chunks, so the jump is one clean cut. */
@@ -54,6 +60,7 @@ public abstract class MinecraftClientMixin {
 
     @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
     private void retake$noTickWhileFrozen(CallbackInfo ci) {
-        if (Timeline.clientFrozen || Curtain.holdsClient()) ci.cancel();
+        if (Follower.hostGone((Minecraft) (Object) this)) return;
+        if (Timeline.clientFrozen || Follower.held() || Curtain.holdsClient()) ci.cancel();
     }
 }

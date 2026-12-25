@@ -1,10 +1,14 @@
 package com.studiobing.retake.state;
 
+import com.google.common.collect.ImmutableList;
+import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.Window;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.objects.Object2FloatMap;
 import org.lwjgl.glfw.GLFW;
 import org.lwjgl.system.MemoryStack;
-import com.mojang.blaze3d.platform.InputConstants;
-import com.mojang.blaze3d.platform.Window;
 import com.studiobing.retake.CinematicCursor;
 import com.studiobing.retake.copy.Copier;
 import io.netty.channel.Channel;
@@ -52,19 +56,26 @@ import net.minecraft.network.Connection;
 import net.minecraft.network.PacketListener;
 import net.minecraft.network.PacketProcessor;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundSetCameraPacket;
+import net.minecraft.network.protocol.game.ClientboundTrackedWaypointPacket;
 import net.minecraft.network.protocol.game.ServerboundMovePlayerPacket;
+import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.level.ChunkMap;
+import net.minecraft.server.level.ChunkMap.TrackedEntity;
 import net.minecraft.server.level.ChunkTrackingView;
+import net.minecraft.server.level.ServerBossEvent;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.Ticket;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.server.network.ServerCommonPacketListenerImpl;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.network.ServerPlayerConnection;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.server.waypoints.ServerWaypointManager;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
@@ -72,10 +83,13 @@ import net.minecraft.util.Util;
 import net.minecraft.world.Stopwatch;
 import net.minecraft.world.Stopwatches;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ai.village.poi.PoiManager;
 import net.minecraft.world.entity.ai.village.poi.PoiRecord;
 import net.minecraft.world.entity.ai.village.poi.PoiSection;
+import net.minecraft.world.entity.boss.wither.WitherBoss;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.raid.Raid;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.BlockItem;
@@ -105,9 +119,13 @@ import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.ticks.LevelTicks;
+import net.minecraft.world.waypoints.WaypointTransmitter;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.FloatBuffer;
+import java.util.HashSet;
+import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -304,8 +322,169 @@ public final class Access {
         PlayerList manager = server.getPlayerList();
         manager.players.set(manager.players.indexOf(now), then);
         manager.playersByUUID.put(then.getUUID(), then);
+        // Leaving and coming back makes new ones of these too.
+        manager.stats.put(then.getUUID(), then.getStats());
+        manager.advancements.put(then.getUUID(), then.getAdvancements());
+        then.getAdvancements().setPlayer(then);
+        then.updateOptions(now.clientInformation());
+        then.setChatSession(now.getChatSession());
         then.connection = now.connection;
         then.connection.player = then;
+    }
+
+    // ---- friends in the world
+
+    /** The chunks this player's game has, out of the ones it's supposed to. */
+    static LongSet chunksSent(ServerPlayer player) {
+        LongSet sent = new LongOpenHashSet();
+        ChunkMap manager = player.level().getChunkSource().chunkMap;
+        player.getChunkTrackingView().forEach(pos -> {
+            long key = pos.toLong();
+            if (!player.connection.chunkSender.isPending(key) && manager.getChunkToSend(key) != null) sent.add(key);
+        });
+        return sent;
+    }
+
+    /** Has the chunks around a player sent to them, all over again. Returns the ones that aren't yet. */
+    static LongSet askForChunks(ServerPlayer player) {
+        LongSet waiting = player.connection.chunkSender.pendingChunks;
+        waiting.clear();
+        player.setChunkTrackingView(ChunkTrackingView.EMPTY);
+        player.level().getChunkSource().chunkMap.updateChunkTracking(player);
+        return waiting;
+    }
+
+    /** Everything a player's game shows, by number. */
+    static IntList shownTo(ServerPlayer player) {
+        IntList numbers = new IntArrayList();
+        for (ChunkMap.TrackedEntity tracker : player.level().getChunkSource().chunkMap.entityMap.values()) {
+            if (tracker.seenBy.contains(player.connection)) numbers.add(tracker.entity.getId());
+        }
+        return numbers;
+    }
+
+    static void forgetListeners(Object tracker, Predicate<Object> which) {
+        ChunkMap.TrackedEntity t = (ChunkMap.TrackedEntity) tracker;
+        for (ServerPlayerConnection listener : List.copyOf(t.seenBy)) {
+            if (!which.test(listener)) continue;
+            t.seenBy.remove(listener);
+            t.serverEntity.removePairing(listener.getPlayer());
+        }
+    }
+
+    /** Takes a player off the list of everything that tells their game about itself. */
+    public static void lookAway(ServerPlayer player) {
+        for (ServerLevel world : player.level().getServer().getAllLevels()) {
+            for (Object tracker : trackers(world.getChunkSource().chunkMap).values()) forgetListeners(tracker, listener -> listener == player.connection);
+        }
+    }
+
+    /** Shows a player everything around them, and whose eyes they look through. */
+    public static void lookAround(ServerPlayer player) {
+        ServerLevel world = player.level();
+        for (ChunkMap.TrackedEntity tracker : world.getChunkSource().chunkMap.entityMap.values()) {
+            tracker.updatePlayer(player);
+        }
+        player.connection.send(new ClientboundSetCameraPacket(player.getCamera()));
+    }
+
+    /** A new tracker for a player, that nobody has been shown yet. */
+    static @Nullable Object freshPlayerTracker(ServerLevel world, ServerPlayer player) {
+        ChunkMap manager = world.getChunkSource().chunkMap;
+        ChunkMap.TrackedEntity old = manager.entityMap.get(player.getId());
+        if (old != null) old.broadcastRemoved();
+        EntityType<?> type = player.getType();
+        ChunkMap.TrackedEntity tracker = manager.new TrackedEntity(player, type.clientTrackingRange() * 16,
+                type.updateInterval(), type.trackDeltas());
+        manager.entityMap.put(player.getId(), tracker);
+        return tracker;
+    }
+
+    /** Writes down what a player who's gone had, so they get it when they come back. */
+    static void sendHome(MinecraftServer server, ServerPlayer player) {
+        // What they rode and threw is still in the world, and mustn't come back with them a second time.
+        player.vehicle = null;
+        player.passengers = ImmutableList.of();
+        player.getEnderPearls().clear();
+        server.getPlayerList().save(player);
+        player.getStats().save();
+        player.getAdvancements().save();
+        // Or a mob that was after them would be again.
+        player.removalReason = Entity.RemovalReason.UNLOADED_WITH_PLAYER;
+    }
+
+    /** Players who left sit on nothing, and nobody sits on something that isn't there. */
+    static void fixRiding(MinecraftServer server) {
+        for (ServerLevel world : server.getAllLevels()) {
+            for (Entity e : allEntities(world)) {
+                if (e.passengers.stream().noneMatch(p -> p instanceof ServerPlayer && (p.isRemoved() || p.vehicle != e))) continue;
+                e.passengers = e.passengers.stream().filter(p -> !(p instanceof ServerPlayer) || !p.isRemoved() && p.vehicle == e)
+                        .collect(ImmutableList.toImmutableList());
+            }
+        }
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.vehicle != null && (player.vehicle.isRemoved() || !player.vehicle.passengers.contains(player))) player.vehicle = null;
+        }
+    }
+
+    /** The bars at the top of the screen, whoever sees them. */
+    static List<ServerBossEvent> bossBars(MinecraftServer server) {
+        List<ServerBossEvent> bars = new ArrayList<>(server.getCustomBossEvents().getEvents());
+        for (ServerLevel world : server.getAllLevels()) {
+            if (world.getDragonFight() != null) bars.add(world.getDragonFight().dragonEvent);
+            for (Raid raid : world.getRaids().raidMap.values()) bars.add(raid.raidEvent);
+            for (ChunkMap.TrackedEntity tracker : world.getChunkSource().chunkMap.entityMap.values()) {
+                if (tracker.entity instanceof WitherBoss wither) bars.add(wither.bossEvent);
+            }
+        }
+        return bars;
+    }
+
+    /** Who's on a player's locator bar right now. */
+    static List<UUID> onLocatorBar(ServerPlayer player) {
+        List<UUID> all = new ArrayList<>();
+        for (WaypointTransmitter waypoint : player.level().waypointManager.connections.row(player).keySet()) {
+            if (waypoint instanceof Entity e) all.add(e.getUUID());
+        }
+        return all;
+    }
+
+    /**
+     * Puts everyone on everyone's locator bar again. A game that hears someone on it moved who it doesn't know closes the
+     * world, and that's what happened after a rewind to before a friend came in.
+     */
+    static void startLocatorBarOver(MinecraftServer server, Set<UUID> known) {
+        boolean anyone = false;
+        for (ServerLevel world : server.getAllLevels()) anyone |= !world.waypointManager.connections.isEmpty();
+        if (!anyone && known.size() < 2 && server.getPlayerList().getPlayers().size() < 2) return;
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) startLocatorBarOver(player, known);
+    }
+
+    static void startLocatorBarOver(ServerPlayer player, Set<UUID> known) {
+        Set<UUID> all = new HashSet<>(known);
+        all.addAll(onLocatorBar(player));
+        for (UUID id : all) player.connection.send(ClientboundTrackedWaypointPacket.removeWaypoint(id));
+        ServerWaypointManager handler = player.level().waypointManager;
+        handler.connections.row(player).clear();
+        if (handler.players.contains(player)) handler.updatePlayer(player);
+    }
+
+    static void sendScoreboard(ServerPlayer player) {
+        PlayerList manager = player.level().getServer().getPlayerList();
+        manager.updateEntireScoreboard(player.level().getServer().getScoreboard(), player);
+    }
+
+    /** Everything a player's own game is told about them, whether it changed or not. */
+    static List<SynchedEntityData.DataValue<?>> allData(ServerPlayer player) {
+        List<SynchedEntityData.DataValue<?>> all = new ArrayList<>();
+        for (SynchedEntityData.DataItem<?> entry : player.getEntityData().itemsById) all.add(entry.value());
+        return all;
+    }
+
+    /** @param respawned their game is making a new player, and says so when it's done */
+    static void setAlive(ServerGamePacketListenerImpl handler, boolean respawned, boolean dead) {
+        if (respawned) handler.restartClientLoadTimerAfterRespawn();
+        handler.waitingForRespawn = dead;
     }
 
     public static void forgetTickSchedule(LevelTicks<?> scheduler, ChunkPos pos) {
@@ -340,10 +519,21 @@ public final class Access {
         handler.connection.flushChannel();
     }
 
-    /** The player won't be timed out for the time the game was frozen. */
-    public static void freshKeepAlive(ServerCommonPacketListenerImpl handler) {
+    /** The player won't be timed out for the time the game was frozen. A friend's answer may still be on its way. */
+    public static void freshKeepAlive(ServerCommonPacketListenerImpl handler, boolean yours) {
         handler.keepAliveTime = Util.getMillis();
-        handler.keepAlivePending = false;
+        if (yours) handler.keepAlivePending = false;
+    }
+
+    /** Remembers which sign of life this connection is waiting for. One it isn't waiting for would close it. */
+    public static Runnable keepAlive(ServerCommonPacketListenerImpl handler) {
+        boolean waiting = handler.keepAlivePending;
+        long id = handler.keepAliveChallenge, since = handler.keepAliveTime;
+        return () -> {
+            handler.keepAlivePending = waiting;
+            handler.keepAliveChallenge = id;
+            handler.keepAliveTime = since;
+        };
     }
 
     // ================================================================ both
@@ -675,6 +865,13 @@ public final class Access {
         client.gui.lastToolHighlight = client.player.getInventory().getSelectedItem();
         client.gui.toolHighlightTimer = 0;
         for (int i = 0; i < 40; i++) client.gameRenderer.getMainCamera().tick();
+    }
+
+    /** Counts a key or a mouse button as just pressed, except for the ones in {@code not}. */
+    public static void press(InputConstants.Key button, KeyMapping[] not) {
+        for (KeyMapping key : KeyMapping.ALL.values()) {
+            if (key.key.equals(button) && !List.of(not).contains(key)) key.clickCount++;
+        }
     }
 
     public static void clearKeyPresses() {

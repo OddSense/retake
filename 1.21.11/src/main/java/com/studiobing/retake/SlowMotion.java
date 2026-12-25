@@ -16,6 +16,9 @@ import java.util.Arrays;
  * clock, so that clock is what's slowed down here, and what's left is the pitch of the sounds. In the game's own time
  * nothing ever happens. It has no jumps, and a tick is as long as it always was.
  *
+ * <p>Friends in the world slow down with it. A game with this mod does all of this too, and any other one at least takes its
+ * ticks as slowly (see {@link Party}).
+ *
  * <p>So there are two times. <b>Game time</b> is what {@link Util} tells everyone, this mod included. <b>Real time</b> is
  * what a recording runs on, and only the notes for the cutter are in it.
  */
@@ -77,8 +80,10 @@ public final class SlowMotion {
         if (clock == null) takeOver();
         // Whatever gets cut out anyway doesn't have to take longer than it does.
         boolean held = client.world == null || Timeline.clientFrozen || MenuHold.on() || Curtain.up() || Checker.active();
-        slowed = on && !held;
-        int rate = slowed ? Settings.slowTickRate() : FULL;
+        // In a friend's world it's up to them.
+        int wanted = !Party.inCharge(client) ? Follower.rate() : on ? Settings.slowTickRate() : FULL;
+        int rate = held ? FULL : wanted;
+        slowed = rate != FULL;
         boolean changed = rate != paces[paces.length - 1].rate;
         if (changed) run(client, rate);
         Turns.onFrame(client, clock.getAsLong(), changed, held);
@@ -96,6 +101,7 @@ public final class SlowMotion {
     private static void run(MinecraftClient client, int rate) {
         long now = clock.getAsLong(), from = change(now, rate);
         TakeLog.speed(rate, from);
+        Party.pace(rate);
         SoundState.changeSpeed(client, from - now);
     }
 

@@ -15,9 +15,14 @@ import net.minecraft.util.Util;
  * Holds still what keeps going while the saves menu is open. The game pauses the world by itself, but not the music,
  * the shimmer on enchanted things, the messages in the corner or stopwatches. With those held too, the menu closes on the very
  * moment it opened at, so the Retake Cutter app can leave it out of a video and nobody can tell.
+ *
+ * <p>With friends in the world the game wouldn't pause it for a menu. For this one it does, and everyone's game stands still
+ * with yours. In a friend's world it's this one that stands still, for as long as they have theirs open.
  */
 public final class MenuHold {
     private static boolean on;
+    /** It's the host's menu, and not one in this game. */
+    private static boolean hosts;
     private static long patterns;
     private static long lastFrame;
     private static long start;
@@ -29,6 +34,8 @@ public final class MenuHold {
     public static void start(Minecraft client) {
         if (on || client.level == null) return;
         on = true;
+        hosts = !Party.inCharge(client);
+        if (!hosts) Party.hold(true);
         TakeLog.menu(true);
         start = lastFrame = Util.getMillis();
         patterns = RealClock.pattern(lastFrame);
@@ -45,9 +52,14 @@ public final class MenuHold {
         RealClock.shift(client, now - lastFrame);
         lastFrame = now;
         Screen screen = client.gui.screen();
-        if (screen instanceof SavesScreen || screen instanceof ConfirmScreen) return;
+        if (hosts ? Follower.held() : screen instanceof SavesScreen || screen instanceof ConfirmScreen) return;
         end();
         SoundManager sounds = client.getSoundManager();
+        if (hosts) {
+            sounds.resume();
+            Access.clearKeyPresses();
+            return;
+        }
         // Or the click on Done is still heard after the menu is gone.
         sounds.stop(null, SoundSource.UI);
         if (screen == null || client.level == null) return;
@@ -61,6 +73,7 @@ public final class MenuHold {
     static void end() {
         if (!on) return;
         on = false;
+        if (!hosts) Party.hold(false);
         TakeLog.menu(false);
         RealClock.runPatterns(patterns);
         IntegratedServer server = Minecraft.getInstance().getSingleplayerServer();

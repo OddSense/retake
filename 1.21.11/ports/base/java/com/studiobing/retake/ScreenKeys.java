@@ -41,7 +41,7 @@ public final class ScreenKeys {
         pressed = null;
         Screen screen = client.screen;
         if (key == null || screen == null || client.level == null) return;
-        if (Timeline.isFrozen() || Curtain.up() || Checker.active()) return;
+        if (!Party.inCharge(client) || Timeline.isFrozen() || Curtain.up() || Checker.active()) return;
         boolean ours = screen instanceof SavesScreen || screen instanceof ConfirmScreen;
         if (key == Retake.rewindKey) {
             Retake.rewindToLast();
