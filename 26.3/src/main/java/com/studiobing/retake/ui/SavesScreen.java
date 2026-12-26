@@ -54,8 +54,10 @@ public final class SavesScreen extends Screen {
     /** Two arrows pointing left. */
     private static final Identifier REWIND = Identifier.fromNamespaceAndPath(Retake.ID, "rewind");
 
-    private static final int STAR_SIZE = 13;
-    private static final int STAR_INSET = 3;
+    private static final int STAR_SIZE = 16;
+    /** It has some room around it in its picture. This way what's seen of it is as far from the edges as the trash can is. */
+    private static final int STAR_X = 2;
+    private static final int STAR_Y = 1;
     private static final Identifier STAR = Identifier.fromNamespaceAndPath(Retake.ID, "star");
     private static final Identifier STAR_OFF = Identifier.fromNamespaceAndPath(Retake.ID, "star_off");
     private static final Identifier STAR_OFF_HOVERED = Identifier.fromNamespaceAndPath(Retake.ID, "star_off_hovered");
@@ -310,7 +312,7 @@ public final class SavesScreen extends Screen {
                 x + l.deleteX, y + l.deleteY, DELETE_SIZE, DELETE_SIZE);
         if (s.canRewind()) {
             context.blitSprite(RenderPipelines.GUI_TEXTURED, s == Saves.current() ? STAR : inView && overStar(mouseX, mouseY, x, y) ? STAR_OFF_HOVERED : STAR_OFF,
-                    x + STAR_INSET, y + STAR_INSET, STAR_SIZE, STAR_SIZE);
+                    x + STAR_X, y + STAR_Y, STAR_SIZE, STAR_SIZE);
         }
         if (showsRewind(s)) {
             context.blitSprite(RenderPipelines.GUI_TEXTURED, REWIND, x + l.rewindX(), y + l.rewindY(),
@@ -359,7 +361,7 @@ public final class SavesScreen extends Screen {
     }
 
     private static boolean overStar(double mouseX, double mouseY, int x, int y) {
-        int left = x + STAR_INSET, top = y + STAR_INSET;
+        int left = x + STAR_X, top = y + STAR_Y;
         return mouseX >= left && mouseX < left + STAR_SIZE && mouseY >= top && mouseY < top + STAR_SIZE;
     }
 

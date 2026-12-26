@@ -14,7 +14,8 @@ import java.util.function.Supplier;
 
 /**
  * Who decides about time in your world. That's you, until you hand it to a friend in the saves menu. Then it's their keys and
- * their menu that count, and yours do nothing until they hand it on or leave.
+ * their menu that count, and yours do nothing until they hand it on or leave. On a server it's whoever came in first, and
+ * when they leave, whoever has been there the longest. An operator can choose someone else (see {@link RetakeCommand}).
  *
  * <p>The world and its saves stay in your game all the same. What the moderator wants done comes in as a {@link Wire.Order}
  * and happens here, as if you had pressed the key. This is the host's side of that, {@link Remote} is the moderator's.
@@ -153,6 +154,8 @@ public final class Moderator {
         boolean toYou = you != null && you.id().equals(to);
         Party.Guest next = toYou ? null : Party.guest(to), before = who;
         if (next == before || next == null && !toYou) return;
+        // They've just left. Whoever has it would lose it for nothing.
+        if (next != null && !Party.hands.connected(next)) return;
         // Theirs are on the way.
         int rate = slowTickRate(), back = rewindSeconds();
         slowTickRate = rate;

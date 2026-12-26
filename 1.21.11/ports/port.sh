@@ -1,7 +1,8 @@
 #!/bin/zsh
 # Carries every change made to Retake (1.21.11) into its 26.3 and 26.4 ports, then builds and checks both:
 #   ports/port.sh          carry the changes over, build, check
-#   ports/port.sh check    only build and check, for after a change made by hand
+#   ports/port.sh check    only build and check, for after a change made by hand. With a version after it, only that one:
+#                          1.21.11, 26.3 or 26.4
 #
 # base/ is the 1.21.11 code as it was last carried over, already with the names 26.x uses. The difference between that
 # and today's code is merged into each port, so what's special about a port stays as it is. Where a change touches a
@@ -19,6 +20,8 @@ for n in $names; do folder[$n]="$desktop/Retake ($n)"; [[ -d "${folder[$n]}" ]] 
 java21=$(/usr/libexec/java_home -v 21); java25=$(/usr/libexec/java_home -v 25)
 # Everything temporary goes in here. macOS clears it by itself.
 work=$(mktemp -d -t retake-ports)
+# The tests take about 300 MB each. All of them at once make a computer that's also used for something else crawl.
+room() { while (( $(pgrep -f "$here/tools/KnotCheck.java" | wc -l) >= ${RETAKE_TESTS:-5} )); do sleep 0.3; done; }
 value() { sed -n "s/^$2=//p" "$1/gradle.properties"; }
 
 carry() {
@@ -89,10 +92,10 @@ check() { # name
     local plain=$(tr ':' '\n' <<< "$libs" | grep -v 'net.fabricmc.fabric-api\|dev-launch-injector\|fabric-log4j-util' | tr '\n' ':') t bad=0; local -a args
     for t in DryWorld DryRun DryChunks DryMobs DryClock DryCursor DryTrail DryPlace DryParty DryHomes DryFiles DryScreen; do
         args=(); [[ $t == DryRun ]] && args=("$w/reach.txt")
-        rsync -a "$w/run/" "$w/$t/"
+        rsync -a "$w/run/" "$w/$t/"; room
         (cd "$w/$t" && "$bin/java" -Djava.awt.headless=true -Dfabric.noGui=true -Dfabric.gameJarPath="$loom/minecraft-client.jar" -cp "$plain" "$here/tools/KnotCheck.java" "$g" "$jar" $t $args) > "$w/$t.txt" 2>&1 &
     done
-    rsync -a --exclude tests.jar "$w/run/" "$w/server/"
+    rsync -a --exclude tests.jar "$w/run/" "$w/server/"; room
     (cd "$w/server" && "$bin/java" -Djava.awt.headless=true -Dfabric.gameJarPath="$loom/minecraft-extracted_server.jar" -Dretake.server="$w/server.txt" -cp "$plain" "$here/tools/KnotCheck.java" "$g" "$jar") > "$w/server-log.txt" 2>&1 &
     wait
     sed -En "s/.*(SERVER [0-9]+ game classes.*)/$n: \1/p" "$w/server-log.txt"
@@ -132,6 +135,8 @@ clean() { # jar
 }
 
 [[ ${1:-} == check ]] || carry
-pids=(); original & pids+=($!); for n in $names; do check $n & pids+=($!); done
+pids=(); only=${2:-}
+[[ -n $only && $only != 1.21.11 ]] || { original & pids+=($!); }
+for n in $names; do [[ -n $only && $only != $n ]] || { check $n & pids+=($!); }; done
 failed=0; for p in $pids; do wait $p || failed=1; done
 exit $failed

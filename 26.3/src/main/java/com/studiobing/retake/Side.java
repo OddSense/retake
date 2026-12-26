@@ -138,6 +138,10 @@ public abstract class Side {
     /** Runs something on the thread the list belongs to. */
     abstract void run(Runnable what);
 
+    /** {@code /retake check}. There's nothing to look at without a game. */
+    void check() {
+    }
+
     /** Whether the world's files are being swapped for one of the saves right now. */
     abstract boolean swapping();
 

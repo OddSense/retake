@@ -14,7 +14,6 @@ import net.minecraft.util.Util;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.function.Supplier;
 
 /**
@@ -348,9 +347,10 @@ public final class OnServer extends Side {
 
     /** What a moderator's orders do here, and what goes while there's none. */
     static final class Orders extends Moderator.Game {
+        /** Loading the world can keep a slow game from answering for a while. */
+        private static final long MAX_WAIT_FOR_ANSWER_NANOS = 10_000_000_000L;
         /** What the slider in the menu says at first. */
         private static final int SLOW_TICK_RATE = 10;
-        private boolean said;
 
         @Override
         Wire.@Nullable Person you() {
@@ -417,17 +417,10 @@ public final class OnServer extends Side {
             return false;
         }
 
-        /** The first operator who's here. Everyone else could only get it from them. */
         @Override
         Party.@Nullable Guest next() {
-            List<Party.Guest> here = Party.met();
-            if (here.isEmpty()) return null;
-            Party.Guest before = Reopen.moderator(here);
-            if (before != null || Reopen.on()) return before;
-            for (Party.Guest friend : here) if (Party.hands.isOperator(friend)) return friend;
-            if (!said) Retake.LOG.info("Nobody here is an operator, so nobody can save or rewind. /op makes someone one");
-            said = true;
-            return null;
+            Party.Guest before = Reopen.moderator(Party.met());
+            return before != null || Reopen.on() ? before : Party.first(MAX_WAIT_FOR_ANSWER_NANOS);
         }
     }
 }

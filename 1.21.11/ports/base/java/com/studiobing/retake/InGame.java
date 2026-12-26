@@ -95,6 +95,12 @@ final class InGame extends Side {
     }
 
     @Override
+    void check() {
+        Minecraft client = Minecraft.getInstance();
+        client.execute(() -> Checker.start(client));
+    }
+
+    @Override
     boolean swapping() {
         return Curtain.up();
     }

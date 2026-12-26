@@ -307,11 +307,6 @@ public final class Party {
             player(guest).networkHandler.disconnect(why);
         }
 
-        boolean isOperator(Guest guest) {
-            ServerPlayerEntity player = player(guest);
-            return WorldAccess.isOperator(player);
-        }
-
         boolean connected(Guest guest) {
             return WorldAccess.connection((ServerPlayNetworkHandler) guest.listener).isOpen();
         }
@@ -435,6 +430,18 @@ public final class Party {
     /** Every friend whose game has answered, whoever came first being first. */
     static List<Guest> met() {
         return GUESTS.values().stream().filter(guest -> guest.met).sorted(Comparator.comparingLong(guest -> guest.came)).toList();
+    }
+
+    /**
+     * Whoever came first of everyone who's here and isn't just leaving, or null as long as their game hasn't answered. A slow computer must not lose
+     * to a fast one that came in after it.
+     *
+     * @param wait for how long that can take, in nanoseconds. After that it's a player made up by another mod, who never answers
+     */
+    static @Nullable Guest first(long wait) {
+        long now = System.nanoTime();
+        Guest first = GUESTS.values().stream().filter(guest -> hands.connected(guest) && (guest.met || now - guest.came < wait)).min(Comparator.comparingLong(guest -> guest.came)).orElse(null);
+        return first != null && first.met ? first : null;
     }
 
     /** Someone who has just come in and sees everything now, but there's no save of that yet. */

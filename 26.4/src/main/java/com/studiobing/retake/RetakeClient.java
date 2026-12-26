@@ -7,8 +7,6 @@ import com.studiobing.retake.state.ClientState;
 import com.studiobing.retake.state.Luck;
 import com.studiobing.retake.ui.SavesScreen;
 import net.fabricmc.api.ClientModInitializer;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientLoginNetworking;
@@ -70,13 +68,6 @@ public final class RetakeClient implements ClientModInitializer {
         ClientTickEvents.START_CLIENT_TICK.register(client -> Hitches.tickStarts());
         ClientTickEvents.END_CLIENT_TICK.register(client -> Hitches.tickEnds());
         ClientTickEvents.END_CLIENT_TICK.register(RetakeClient::afterTick);
-
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registry) -> dispatcher.register(
-                ClientCommands.literal("retake").then(ClientCommands.literal("check").executes(ctx -> {
-                    Minecraft client = Minecraft.getInstance();
-                    client.execute(() -> Checker.start(client));
-                    return 1;
-                }))));
     }
 
     /** Start of every frame (render thread), before anything in the frame runs. */

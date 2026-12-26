@@ -22,8 +22,8 @@ import net.minecraft.server.network.*;
  * has it opens the menu, saves, and holds rewinds. Nobody else's keys may count, the menu may only be up while everything
  * stands still, a held rewind may not carry on early, and if whoever has it leaves, the world may not wait for them.
  *
- * <p>Every second time the world is on a server: there's no host, and the first operator who comes in decides about time. And
- * everywhere, someone coming in makes a save by itself, and going back to before that puts them out of the world.
+ * <p>Every second time the world is on a server: there's no host, and whoever comes in first decides about time. Everywhere,
+ * somebody can be put in charge with a command, no matter what's going on. And everywhere, someone coming in makes a save by itself, and going back to before that puts them out of the world.
  */
 public class PartyTest {
     static final sun.misc.Unsafe U = ClockTest.U;
@@ -87,8 +87,8 @@ public class PartyTest {
         public void handle(PacketListener l) { note("world hears " + n + " of " + f.id); check(n == heard[f.id], "the world saw " + n + " from friend " + f.id + " instead of " + heard[f.id]); heard[f.id] = n + 1; }
     }
 
-    /** The world is on a server, so there's no host. Who's an operator there, and for how long nobody could decide about time. */
-    static boolean server; static final boolean[] operator = new boolean[FRIENDS]; static long leaderless;
+    /** The world is on a server, so there's no host. The order everyone came in, and how often a command put someone in charge. */
+    static boolean server; static final int[] order = new int[FRIENDS]; static int arrivals, commands, firsts;
     static final Side SIDE = new Side() {
         public boolean beforeTick(net.minecraft.server.MinecraftServer s) { return true; }
         public void afterTick(net.minecraft.server.MinecraftServer s) { }
@@ -101,9 +101,10 @@ public class PartyTest {
         net.minecraft.server.MinecraftServer server() { return null; }
         net.minecraft.server.level.ServerPlayer you(net.minecraft.server.MinecraftServer s) { return null; }
         void run(Runnable what) { what.run(); }
+        void check() { checked++; }
         boolean swapping() { return false; }
         double clock() { return t / 50.0; }
-        void copied(Party.Guest f, Save s) { check(!s.asked.contains(f.listener) && s.copied.contains(f.listener), "told too early that a friend has a copy"); }
+        void copied(Party.Guest f, Save s) { PartyTest.check(!s.asked.contains(f.listener) && s.copied.contains(f.listener), "told too early that a friend has a copy"); }
     };
     /** Saves made because someone came in, how many were put out of the world by a rewind, and how often that was whoever asked for it. */
     static int joins, sentAway, selfSent; static final Set<UUID> known = new HashSet<>();
@@ -113,7 +114,7 @@ public class PartyTest {
         if (f.id == 0) { Follower.reset(); Access.entries(mc.packetProcessor()).clear(); back = null; listing = null; shown.clear(); lookUntil = 0; asks = 0; menuWanted = false; }
         if (f.id == 1) plainRole = -1;
     }
-    static int plainRole;
+    static int plainRole, checked;
 
     // ---- who decides about time
     static final UUID HOST = new UUID(0, 99);
@@ -134,7 +135,7 @@ public class PartyTest {
             @Override int slowTickRate() { return 7; }
             @Override int seconds() { return server ? 0 : 5; }
             @Override boolean hasSecondsKey() { return !server; }
-            @Override Party.Guest next() { if (server) for (Party.Guest g : Party.met()) if (Party.hands.isOperator(g)) return g; return null; }
+            @Override Party.Guest next() { return server ? Party.first(0) : null; }
             @Override boolean busy() { return Side.frozen; }
             @Override void save() { saveNow = true; }
             @Override boolean saving() { return saveNow; }
@@ -191,7 +192,6 @@ public class PartyTest {
             @Override void tell(Party.Guest g) { everything(g); }
             @Override void tellAll(Party.Guest g) { int f = friend(g).id; counted[f] = countedBefore[f]; everything(g); }
             @Override void show(Party.Guest g) { }
-            @Override boolean isOperator(Party.Guest g) { return operator[friend(g).id]; }
             @Override void sendAway(Party.Guest g) { Friend f = friend(g); sentAway++; if (Moderator.is(g.listener)) selfSent++; note(f.id + " wasn't there yet"); gone(f); }
             @Override void refuse(Party.Guest g, net.minecraft.network.chat.Component why) { check(false, "someone was thrown out: " + why); }
             @Override boolean connected(Party.Guest g) { return ((RealLink) g.listener).open; }
@@ -225,7 +225,7 @@ public class PartyTest {
     static int rewinds, exact, leaves;
 
     static void session(long seed) throws Exception {
-        r = new Random(seed); t = 0; now = "session " + seed; server = seed % 2 == 1; leaderless = 0;
+        r = new Random(seed); t = 0; now = "session " + seed; server = seed % 2 == 1;
         Follower.reset(); Party.clear(); Saves.active.clear(); saves.clear(); worlds.clear(); copies.clear(); tasks.clear(); back = null;
         told = new int[FRIENDS]; heard = new int[FRIENDS]; counted = new int[FRIENDS]; paused = false; Side.frozen = false;
         own = stands = saveNow = slow = asked = false; wanted = null; lookUntil = 0; listing = null; shown.clear(); Saves.all.clear(); asks = 0; menuWanted = false; wentOn = -10000;
@@ -233,7 +233,7 @@ public class PartyTest {
         inbox = new PacketProcessor(Thread.currentThread());
         for (Field f : Minecraft.class.getDeclaredFields()) if (f.getType() == PacketProcessor.class) U.putObject(mc, U.objectFieldOffset(f), new PacketProcessor(Thread.currentThread()));
         for (int i = 0; i < FRIENDS; i++) {
-            Friend f = friends[i] = new Friend(); f.id = i; f.plain = i == 1; f.fake = i == 2; f.slow = 2 + r.nextInt(150); operator[i] = i < 2 && r.nextInt(3) > 0;
+            Friend f = friends[i] = new Friend(); f.id = i; f.plain = i == 1; f.fake = i == 2; f.slow = 2 + r.nextInt(150);
         }
         long tick = 0, frame = 0, theirFrame = 0, end = 25_000 + r.nextInt(10_000), calm = end - 8000, menu = -1, frozenAt = -1, go = 0;
         int number = 0, rate = 20; Save target = null;
@@ -245,7 +245,7 @@ public class PartyTest {
                     f.wrote = counted[f.id] = 0; f.here = true; f.in = f.confused = f.held = false; f.rate = 20; f.lastDown = f.lastUp = 0; f.sentAt = -1;
                     if (f.guest != null) Party.left(f.guest); // Nobody can be in twice.
                     f.guest = Party.add(new Wire.Person(id(f.id), "friend " + f.id), link, p -> { if (link.open) f.down(p); }, p -> Access.add(inbox, link, p));
-                    f.guest.send(new Everything(f, told[f.id], heard[f.id]));
+                    order[f.id] = arrivals++; f.guest.send(new Everything(f, told[f.id], heard[f.id]));
                 } else if (f.here && busy && (r.nextInt(6000) == 0 && !Side.frozen && !paused || !Moderator.you() && !Moderator.nobody() && (Remote.on() || f.id == 1) && r.nextInt(9000) == 0)) {
                     // The world hears nothing more from them, and forgets them at the end of its tick.
                     leaves++; note(f.id + " leaves"); gone(f);
@@ -294,6 +294,13 @@ public class PartyTest {
             // The host's frame.
             if (t >= frame) {
                 frame = t + 8 + r.nextInt(12);
+                List<Party.Guest> all = Party.met();
+                if (busy && !own && !all.isEmpty() && r.nextInt(stands || Side.frozen ? 60 : 500) == 0) {
+                    int k = r.nextInt(all.size() + (server ? 0 : 1)); UUID to = k == all.size() ? HOST : all.get(k).person.id(); note("a command puts " + to + " in charge");
+                    UUID was = Moderator.id(); Moderator.handOver(to); boolean gone = k < all.size() && !Party.hands.connected(all.get(k)); check(gone ? Objects.equals(was, Moderator.id()) : k == all.size() ? Moderator.you() : to.equals(Moderator.id()), gone ? "someone who left is in charge" : "a command did nothing");
+                    // Friend 0's game doesn't know yet that it isn't theirs anymore.
+                    if (!Objects.equals(was, Moderator.id())) { commands++; asks += 2; wentOn = t; }
+                }
                 if (!Side.frozen) {
                     if (own && (t > menu || !busy)) {
                         own = false; note("menu closes"); Party.hold(false);
@@ -305,10 +312,12 @@ public class PartyTest {
                     UUID was = Moderator.id();
                     Moderator.onFrame();
                     if (!Objects.equals(was, Moderator.id())) transfers++;
-                    // Nobody to decide about time, and an operator is here and has answered.
-                    boolean lost = Moderator.nobody() && Party.met().stream().anyMatch(g -> operator[friend(g).id]);
-                    check(!lost, "nobody decides about time, and an operator is here");
-                    if (Moderator.nobody()) leaderless++;
+                    check(!Moderator.nobody() || Party.met().stream().noneMatch(Party.hands::connected), "nobody decides about time, and someone is here");
+                    check(Moderator.id() == null || Party.met().stream().anyMatch(g -> Moderator.is(g.listener) && Party.hands.connected(g)), "someone who left decides about time");
+                    if (server && was == null && Moderator.id() != null) {
+                        firsts++; int at = -1; for (Friend f : friends) if (f.guest != null && Moderator.is(f.guest.listener)) at = f.id;
+                        for (Party.Guest g : Party.met()) if (Party.hands.connected(g)) check(order[friend(g).id] >= order[at], "friend " + at + " decides about time, but friend " + friend(g).id + " came first");
+                    }
                     paused = own || stands;
                     if (busy && Moderator.you() && r.nextInt(400) == 0) slow = !slow;
                     int pace = !slow ? 20 : Moderator.you() ? 7 : Moderator.slowTickRate();
@@ -505,17 +514,33 @@ public class PartyTest {
         System.out.println("In order: something came in meanwhile " + late + " of 3000 times");
     }
 
+    static Party.Guest comes(int id) throws Exception {
+        RealLink link = (RealLink) U.allocateInstance(RealLink.class); link.id = id; link.open = true;
+        return Party.add(new Wire.Person(id(id), "friend " + id), link, p -> { }, p -> { });
+    }
+
+    /** Someone with a slow game came in first, and someone with a fast one right after. */
+    static void first() throws Exception {
+        long wait = 60_000_000_000L; now = "first"; Party.clear(); check(Party.first(wait) == null, "someone is first in an empty world");
+        Party.Guest slow = comes(1); Thread.sleep(2); Party.Guest fast = comes(0);
+        check(Party.first(wait) == null && Party.first(0) == null, "nobody has answered yet"); fast.met = true;
+        check(Party.first(wait) == null, "it didn't wait for whoever came first"); check(Party.first(0) == fast, "it waits forever for someone who never answers"); slow.met = true;
+        check(Party.first(wait) == slow && Party.first(0) == slow, "whoever came first isn't it"); Party.left(slow);
+        check(Party.first(wait) == fast, "whoever is left isn't it"); Thread.sleep(2); Party.Guest again = comes(1); again.met = true;
+        check(Party.first(wait) == fast, "coming back doesn't make anyone first again"); Party.clear();
+    }
+
     public static void main(String[] a) throws Exception {
         for (Signal s : Signal.values()) for (int v : new int[]{0, 1, 19, 0x7FFF, 0x8000, 0xFFFF}) {
             check(Signal.of(s.with(v)) == s && Signal.value(s.with(v)) == v, "message " + s + " " + v);
         }
         check(Signal.of(0) == null && Signal.of(-1) == null && Signal.of(0x5280_0000) == null, "someone else's ping");
         setUp();
-        messages(); lists(); inOrder();
+        messages(); lists(); inOrder(); first(); CommandTest.run();
         long start = System.nanoTime(); int sessions = 0;
         long first = Long.getLong("party.from", 0);
         for (; sessions < Integer.getInteger("party.count", 400) && System.nanoTime() - start < 25_000_000_000L && wrong < 200; sessions++) session(first + sessions);
-        System.out.println("DRYPARTY " + wrong + " wrong of " + checks + " checks in " + sessions + " sessions, " + rewinds + " rewinds, " + exact + " of a friend's game by itself, " + leaves + " times someone left, " + transfers + " times the moderator changed, " + menus + " menus of a friend, " + looks + " frames held by one, " + seen + " pictures, friend 0 had it at the end " + alone + " times, " + held + " rewinds waited for friend 0, " + late + " of them more than 2 seconds because their game was slow, " + mirrored + " lists copied, " + joins + " saves for someone coming in, " + sentAway + " put out by a rewind (" + selfSent + " times their own)");
+        System.out.println("DRYPARTY " + wrong + " wrong of " + checks + " checks in " + sessions + " sessions, " + rewinds + " rewinds, " + exact + " of a friend's game by itself, " + leaves + " times someone left, " + transfers + " times the moderator changed, " + commands + " by a command, " + firsts + " times whoever came first got it, " + menus + " menus of a friend, " + looks + " frames held by one, " + seen + " pictures, friend 0 had it at the end " + alone + " times, " + held + " rewinds waited for friend 0, " + late + " of them more than 2 seconds because their game was slow, " + mirrored + " lists copied, " + joins + " saves for someone coming in, " + sentAway + " put out by a rewind (" + selfSent + " times their own)");
         check(sessions < 100 || joins > 200 && sentAway > 100, "too few tried");
     }
 }

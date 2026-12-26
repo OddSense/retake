@@ -19,6 +19,7 @@ public final class Retake implements ModInitializer {
     public void onInitialize() {
         Door.prepare();
         Wire.prepare();
+        RetakeCommand.prepare();
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             Side.here.opened(server);
             StoredSaves.opened(server);
