@@ -1,14 +1,17 @@
 package com.studiobing.retake.state;
 
+import net.minecraft.core.UUIDUtil;
+import net.minecraft.world.level.storage.ValueInput;
+import net.minecraft.world.phys.Vec3;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Collections;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
-import net.minecraft.core.UUIDUtil;
-import net.minecraft.world.level.storage.ValueInput;
-import net.minecraft.world.phys.Vec3;
+import java.util.random.RandomGenerator;
 
 /**
  * Every new mob, dropped item and arrow gets its own luck, which the game bases on the computer's clock. So after a
@@ -40,6 +43,11 @@ public final class Luck {
     private static final AtomicInteger OTHER_NUMBERS = new AtomicInteger(1 << 28);
     /** Numbers for entities read from the world's files start here. Above them are ServerState's spare ones. */
     private static final int READ_NUMBERS = 1 << 29;
+    /**
+     * Numbers for players, above all of those. Their own game knows them by it, so it can never change. Friends keep
+     * theirs through every rewind, and by then the counter would hand it out to something else.
+     */
+    private static final AtomicInteger PLAYER_NUMBERS = new AtomicInteger(3 << 29);
 
     /** Whether the running thread has its own counter. World generation, for one, doesn't and keeps the game's own. */
     public static boolean counted() {
@@ -55,6 +63,14 @@ public final class Luck {
 
     public static int nextInt(int bound) {
         return (int) Long.remainderUnsigned(next(), bound);
+    }
+
+    private static final RandomGenerator DICE = Luck::next;
+
+    /** The game mostly has dice of its own, but shuffles with Java's. */
+    public static void shuffle(List<?> list) {
+        if (counted()) Collections.shuffle(list, DICE);
+        else Collections.shuffle(list);
     }
 
     /** Runs {@code make} with all its luck coming from {@code seed}. */
@@ -87,7 +103,8 @@ public final class Luck {
      * The number of a new entity. The game has one counter for everything, and your screen and the threads that read
      * the world take from it whenever they happen to run. Only what the world itself makes may count there.
      */
-    public static int entityNumber(IntSupplier counter) {
+    public static int entityNumber(boolean player, IntSupplier counter) {
+        if (player) return PLAYER_NUMBERS.incrementAndGet();
         if (READING.get() != null) return READ_NUMBERS | (int) (next() & READ_NUMBERS - 1);
         return Thread.currentThread() == serverThread ? counter.getAsInt() : OTHER_NUMBERS.incrementAndGet();
     }

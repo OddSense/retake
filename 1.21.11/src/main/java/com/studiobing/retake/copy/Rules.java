@@ -1,71 +1,9 @@
 package com.studiobing.retake.copy;
 
-import com.mojang.blaze3d.buffers.GpuBuffer;
-import com.mojang.blaze3d.pipeline.RenderPipeline;
-import com.mojang.blaze3d.textures.GpuTexture;
-import com.mojang.blaze3d.textures.GpuTextureView;
 import com.studiobing.retake.Retake;
 import net.minecraft.block.Block;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.block.entity.BlockEntityType;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.color.block.BlockColors;
-import net.minecraft.client.font.TextRenderer;
-import net.minecraft.client.gl.Framebuffer;
-import net.minecraft.client.gl.PostEffectProcessor;
-import net.minecraft.client.gl.ShaderLoader;
-import net.minecraft.client.gui.hud.DebugHud;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.item.ItemModelManager;
-import net.minecraft.client.model.Model;
-import net.minecraft.client.model.ModelPart;
-import net.minecraft.client.option.GameOptions;
-import net.minecraft.client.option.KeyBinding;
-import net.minecraft.client.particle.ParticleFactory;
-import net.minecraft.client.particle.ParticleManager;
-import net.minecraft.client.particle.ParticleSpriteManager;
-import net.minecraft.client.particle.SpriteProvider;
-import net.minecraft.client.recipebook.ClientRecipeManager;
-import net.minecraft.client.render.BufferBuilderStorage;
-import net.minecraft.client.render.BuiltChunkStorage;
-import net.minecraft.client.render.Camera;
-import net.minecraft.client.render.GameRenderer;
-import net.minecraft.client.render.LightmapTextureManager;
-import net.minecraft.client.render.MapRenderer;
-import net.minecraft.client.render.RenderLayer;
-import net.minecraft.client.render.RenderTickCounter;
-import net.minecraft.client.render.VertexConsumerProvider;
-import net.minecraft.client.render.WorldRenderer;
-import net.minecraft.client.render.block.BlockRenderManager;
-import net.minecraft.client.render.block.entity.BlockEntityRenderManager;
-import net.minecraft.client.render.block.entity.BlockEntityRenderer;
-import net.minecraft.client.render.chunk.ChunkBuilder;
-import net.minecraft.client.render.entity.EntityRenderManager;
-import net.minecraft.client.render.entity.EntityRenderer;
-import net.minecraft.client.render.item.HeldItemRenderer;
-import net.minecraft.client.render.item.ItemRenderer;
-import net.minecraft.client.render.model.BakedModelManager;
-import net.minecraft.client.sound.Channel;
-import net.minecraft.client.sound.MusicTracker;
-import net.minecraft.client.sound.Sound;
-import net.minecraft.client.sound.SoundExecutor;
-import net.minecraft.client.sound.SoundInstance;
-import net.minecraft.client.sound.SoundListener;
-import net.minecraft.client.sound.SoundLoader;
-import net.minecraft.client.sound.SoundManager;
-import net.minecraft.client.sound.SoundSystem;
-import net.minecraft.client.sound.WeightedSoundSet;
-import net.minecraft.client.texture.AbstractTexture;
-import net.minecraft.client.texture.AtlasManager;
-import net.minecraft.client.texture.MapTextureManager;
-import net.minecraft.client.texture.NativeImage;
-import net.minecraft.client.texture.PlayerSkinProvider;
-import net.minecraft.client.texture.Sprite;
-import net.minecraft.client.texture.SpriteContents;
-import net.minecraft.client.texture.TextureManager;
-import net.minecraft.client.toast.ToastManager;
-import net.minecraft.client.util.BufferAllocator;
-import net.minecraft.client.util.Window;
 import net.minecraft.component.ComponentMap;
 import net.minecraft.component.ComponentType;
 import net.minecraft.component.MergedComponentMap;
@@ -81,6 +19,7 @@ import net.minecraft.entity.ai.brain.task.Task;
 import net.minecraft.entity.ai.brain.task.TaskRunnable;
 import net.minecraft.entity.attribute.DefaultAttributeContainer;
 import net.minecraft.entity.attribute.EntityAttribute;
+import net.minecraft.entity.boss.dragon.EnderDragonPart;
 import net.minecraft.entity.damage.DamageSource;
 import net.minecraft.entity.data.TrackedDataHandler;
 import net.minecraft.entity.effect.StatusEffect;
@@ -89,6 +28,7 @@ import net.minecraft.item.Item;
 import net.minecraft.item.ItemStack;
 import net.minecraft.network.ClientConnection;
 import net.minecraft.network.listener.PacketListener;
+import net.minecraft.network.message.MessageChain;
 import net.minecraft.network.packet.Packet;
 import net.minecraft.particle.ParticleEffect;
 import net.minecraft.particle.ParticleType;
@@ -152,10 +92,12 @@ import net.minecraft.world.poi.PointOfInterestStorage;
 import net.minecraft.world.poi.PointOfInterestType;
 import net.minecraft.world.tick.QueryableTickScheduler;
 import org.apache.commons.lang3.mutable.Mutable;
+import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -242,47 +184,38 @@ public final class Rules {
             "com.google.gson."};
 
     private static final Class<?>[] BOUNDARY_TYPES = {
-            Thread.class, ThreadLocal.class, ClassLoader.class, Runnable.class,
-            java.util.concurrent.Executor.class, java.util.concurrent.Future.class,
-            java.util.concurrent.CompletionStage.class, java.util.concurrent.locks.Lock.class,
-            java.util.concurrent.Semaphore.class, java.util.concurrent.CountDownLatch.class,
-            java.util.Timer.class, java.util.WeakHashMap.class,
+            Thread.class, ThreadLocal.class, ClassLoader.class, Runnable.class, java.util.concurrent.Executor.class,
+            java.util.concurrent.Future.class, java.util.concurrent.CompletionStage.class,
+            java.util.concurrent.locks.Lock.class, java.util.concurrent.Semaphore.class,
+            java.util.concurrent.CountDownLatch.class, java.util.Timer.class, java.util.WeakHashMap.class,
             // The world and its big shared parts
-            World.class, BlockView.class, Entity.class, BlockEntity.class, MinecraftServer.class, MinecraftClient.class,
-            ChunkManager.class, ChunkHolder.class, ServerChunkLoadingManager.class, PlayerManager.class,
-            PacketListener.class, ClientConnection.class, Registry.class, RegistryWrapper.class,
-            RegistryWrapper.WrapperLookup.class, ReloadableRegistries.class, ResourceManager.class,
-            EntityChangeListener.class, Heightmap.class, ChunkSection.class, PalettedContainer.class,
-            LightingProvider.class, QueryableTickScheduler.class, PointOfInterestStorage.class,
-            PersistentStateManager.class, ChunkTicketManager.class, ServerEntityManager.class,
-            ClientEntityManager.class, EntityLookup.class, SectionedEntityCache.class,
+            World.class, BlockView.class, Entity.class, BlockEntity.class, MinecraftServer.class, ChunkManager.class,
+            ChunkHolder.class, ServerChunkLoadingManager.class, PlayerManager.class, PacketListener.class,
+            ClientConnection.class, Registry.class, RegistryWrapper.class, RegistryWrapper.WrapperLookup.class,
+            ReloadableRegistries.class, ResourceManager.class, EntityChangeListener.class, Heightmap.class,
+            ChunkSection.class, PalettedContainer.class, LightingProvider.class, QueryableTickScheduler.class,
+            PointOfInterestStorage.class, PersistentStateManager.class, ChunkTicketManager.class,
+            ServerEntityManager.class, ClientEntityManager.class, EntityLookup.class, SectionedEntityCache.class,
             GameEventDispatchManager.class, ServerWaypointHandler.class, SubscriptionTracker.class,
             StructureLocator.class, ChunkGenerator.class, NoiseConfig.class, ServerAdvancementLoader.class,
-            ServerRecipeManager.class, ClientRecipeManager.class, CommandManager.class, ServerCommandSource.class,
+            ServerRecipeManager.class, CommandManager.class, ServerCommandSource.class,
             DefaultAttributeContainer.class,
-            // Screens and options
-            Screen.class, DebugHud.class, GameOptions.class, KeyBinding.class, Window.class,
             // Drawing: rebuilt from game state, or captured on its own where it carries state
-            WorldRenderer.class, GameRenderer.class, Camera.class, HeldItemRenderer.class, RenderTickCounter.class,
-            EntityRenderManager.class, BlockEntityRenderManager.class, EntityRenderer.class, BlockEntityRenderer.class,
-            ItemModelManager.class, ItemRenderer.class, MapRenderer.class, BlockRenderManager.class,
-            BakedModelManager.class, BlockColors.class, Model.class, ModelPart.class, TextRenderer.class,
-            TextureManager.class, AbstractTexture.class, Sprite.class, SpriteContents.class, AtlasManager.class,
-            MapTextureManager.class, NativeImage.class, PlayerSkinProvider.class, BufferBuilderStorage.class,
-            VertexConsumerProvider.class, BufferAllocator.class, BuiltChunkStorage.class, ChunkBuilder.class,
-            LightmapTextureManager.class, Framebuffer.class, PostEffectProcessor.class, ShaderLoader.class,
-            RenderLayer.class, RenderPipeline.class, GpuTexture.class, GpuTextureView.class, GpuBuffer.class,
-            ParticleManager.class, ParticleSpriteManager.class, ParticleFactory.class, SpriteProvider.class,
-            ToastManager.class, net.minecraft.client.search.SearchManager.class,
-            net.minecraft.client.network.ClientCommandSource.class, net.minecraft.client.network.DataQueryHandler.class,
             net.minecraft.recipe.BrewingRecipeRegistry.class, net.minecraft.item.FuelRegistry.class,
-            net.minecraft.client.network.PingMeasurer.class, net.minecraft.resource.featuretoggle.FeatureSet.class,
-            // Sound: captured by SoundState
-            SoundManager.class, SoundSystem.class, SoundLoader.class, SoundExecutor.class, Channel.class,
-            SoundListener.class, Sound.class, WeightedSoundSet.class, MusicTracker.class,
-            net.minecraft.client.sound.Source.class, Channel.SourceManager.class,
+            net.minecraft.resource.featuretoggle.FeatureSet.class,
             // Global tables shared by every chunk
             net.minecraft.util.collection.IdList.class, net.minecraft.world.chunk.PalettesFactory.class};
+
+    /** What only a game has, and a server doesn't (see {@link ScreenRules}). */
+    private static volatile Class<?>[] boundaryToo = {}, ownedToo = {};
+    private static volatile @Nullable Class<?> keptToo;
+
+    /** Before anything is copied, or it would be too late for what was looked at already. */
+    static void alsoKnow(Class<?>[] boundary, Class<?>[] owned, Class<?> kept) {
+        boundaryToo = boundary;
+        ownedToo = owned;
+        keptToo = kept;
+    }
 
     private static final Class<?>[] VALUE_TYPES = {
             String.class, Number.class, Boolean.class, Character.class, Class.class, Enum.class, java.util.UUID.class,
@@ -306,6 +239,8 @@ public final class Rules {
 
     static Kind classify(Class<?> c) {
         if (c.isArray()) return Kind.OWNED;
+        // The world doesn't know of these, only the dragon they're a part of.
+        if (EnderDragonPart.class == c) return Kind.OWNED;
         // Atomics extend Number, so they have to be caught before the value check below.
         if (java.util.concurrent.atomic.AtomicLong.class == c || java.util.concurrent.atomic.AtomicInteger.class == c
                 || java.util.concurrent.atomic.AtomicBoolean.class == c
@@ -323,8 +258,8 @@ public final class Rules {
         for (Class<?> t : VALUE_TYPES) if (t.isAssignableFrom(c)) return Kind.VALUE;
         if (Vec3i.class.isAssignableFrom(c) && c != BlockPos.Mutable.class) return Kind.VALUE;
         if (ComponentMap.class.isAssignableFrom(c) && !MergedComponentMap.class.isAssignableFrom(c)) return Kind.VALUE;
-        // Sound instances are plain state (volume, position, done) that the rewind restores.
-        if (SoundInstance.class.isAssignableFrom(c)) return Kind.OWNED;
+        for (Class<?> t : ownedToo) if (t.isAssignableFrom(c)) return Kind.OWNED;
+        for (Class<?> t : boundaryToo) if (t.isAssignableFrom(c)) return Kind.BOUNDARY;
         for (Class<?> t : BOUNDARY_TYPES) if (t.isAssignableFrom(c)) return Kind.BOUNDARY;
         for (String p : VALUE_PACKAGES) if (name.startsWith(p)) return Kind.VALUE;
         for (String p : OWNED_PACKAGES) if (name.startsWith(p)) return Kind.OWNED;
@@ -368,6 +303,8 @@ public final class Rules {
         if (kind != Kind.OWNED) return false;
         return v instanceof Mutable || v instanceof Task || v instanceof TaskRunnable || v instanceof ShufflingList
                 || v instanceof LookAtMobWithIntervalTask.Interval
+                // How many messages a player has signed. The server counts along, and doesn't believe any after one that's off.
+                || v instanceof MessageChain
                 || v instanceof java.util.concurrent.atomic.AtomicInteger
                 || v instanceof java.util.concurrent.atomic.AtomicLong
                 || v instanceof java.util.concurrent.atomic.AtomicBoolean
@@ -393,7 +330,7 @@ public final class Rules {
         Class<?> t = f.getType();
         return World.class.isAssignableFrom(t) || PacketListener.class.isAssignableFrom(t)
                 || EntityChangeListener.class.isAssignableFrom(t) || MinecraftServer.class.isAssignableFrom(t)
-                || MinecraftClient.class.isAssignableFrom(t) || ClientConnection.class.isAssignableFrom(t)
+                || keptToo != null && keptToo.isAssignableFrom(t) || ClientConnection.class.isAssignableFrom(t)
                 || PlayerManager.class.isAssignableFrom(t) || t.getName().startsWith(LIVE_PACKAGE);
     }
 

@@ -4,7 +4,9 @@ import com.mojang.blaze3d.platform.InputConstants;
 import com.studiobing.retake.Cinematic;
 import com.studiobing.retake.CinematicCursor;
 import com.studiobing.retake.MenuHold;
+import com.studiobing.retake.Remote;
 import com.studiobing.retake.Retake;
+import com.studiobing.retake.RetakeClient;
 import com.studiobing.retake.Save;
 import com.studiobing.retake.Saves;
 import com.studiobing.retake.Settings;
@@ -64,6 +66,7 @@ public final class SavesScreen extends Screen {
     private static final int SLOW_W = 150;
     private static final int CINEMATIC_W = 100;
     private static final int QUICK_PLACE_W = 100;
+    private static final int TRANSFER_W = 110;
     private static final int BUTTON_GAP = 4;
     private static final int MIN_DONE = 60;
     /** One row of buttons with the gap to the next. */
@@ -104,6 +107,8 @@ public final class SavesScreen extends Screen {
     private @Nullable Button viewButton;
     /** How many rows of settings there are above Done, if they don't all fit next to it. */
     private int rowsAbove;
+    /** Whether there's anyone to hand all this to. */
+    private boolean friends;
     private List<Save> saves = new ArrayList<>();
     /** The save that was clicked, which shows the Rewind button. */
     private @Nullable Save selected;
@@ -155,6 +160,9 @@ public final class SavesScreen extends Screen {
         useLayout();
         addRenderableWidget(Button.builder(Component.translatable("gui.done"), b -> onClose())
                 .bounds(doneX, height - 28, doneWidth, 20).build());
+        friends = !RetakeClient.others().isEmpty();
+        if (friends) addRenderableWidget(Button.builder(Component.translatable("retake.moderator.title"), b -> minecraft.gui.setScreen(new ModeratorScreen(this)))
+                .bounds(width - TRANSFER_W - 4, 4, TRANSFER_W, 20).build());
     }
 
     /** No more rows than it takes, but not one that's full and one with a single button either. */
@@ -199,7 +207,7 @@ public final class SavesScreen extends Screen {
         super.tick();
         List<Save> now = new ArrayList<>(Saves.list());
         java.util.Collections.reverse(now);
-        if (!now.equals(saves)) rebuildWidgets();
+        if (!now.equals(saves) || friends == RetakeClient.others().isEmpty()) rebuildWidgets();
     }
 
     private void switchView() {
@@ -232,7 +240,7 @@ public final class SavesScreen extends Screen {
     private void load(Save save) {
         if (!save.canRewind()) return;
         onClose();
-        Retake.rewindTo(minecraft, save);
+        RetakeClient.rewindTo(minecraft, save);
     }
 
     private void askDelete(Save save) {
@@ -290,6 +298,8 @@ public final class SavesScreen extends Screen {
         if (s.thumbnailId != null) {
             context.blit(GuiPipeline.TEXTURED, s.thumbnailId, x, y, 0, 0, l.pictureW, l.pictureH,
                     s.thumbWidth, s.thumbHeight, s.thumbWidth, s.thumbHeight);
+        } else {
+            Remote.wantPicture(s);
         }
         // Darker behind the rewind symbol, or it can't be seen on snow.
         if (showsRewind(s)) context.fill(x, y, x + l.pictureW, y + l.pictureH, 0x50000000);
@@ -437,7 +447,9 @@ public final class SavesScreen extends Screen {
 
     @Override
     public void onClose() {
-        minecraft.gui.setScreen(parent);
+        // In a friend's world everything has to go on at the same time, so the host closes it.
+        if (Remote.menuIsUp()) Remote.closeMenu();
+        else minecraft.gui.setScreen(parent);
     }
 
     @Override

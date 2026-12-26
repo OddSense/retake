@@ -3,14 +3,14 @@ package com.studiobing.retake.mixin.client;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.studiobing.retake.Curtain;
-import com.studiobing.retake.Follower;
-import com.studiobing.retake.Retake;
+import com.studiobing.retake.MenuHold;
+import com.studiobing.retake.RetakeClient;
 import com.studiobing.retake.ScreenKeys;
 import com.studiobing.retake.Timeline;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.input.CharInput;
 import net.minecraft.client.Keyboard;
 import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.input.CharInput;
 import net.minecraft.client.input.KeyInput;
 import net.minecraft.client.util.InputUtil;
 import org.lwjgl.glfw.GLFW;
@@ -30,14 +30,20 @@ public abstract class KeyboardMixin {
         MinecraftClient client = MinecraftClient.getInstance();
         boolean escape = input.key() == GLFW.GLFW_KEY_ESCAPE;
         if (action == GLFW.GLFW_PRESS) Timeline.onPress(InputUtil.fromKeyCode(input));
-        if ((Timeline.clientFrozen && (client.currentScreen != null || escape) || Follower.handsOff(client) && !escape || Curtain.up()) && action != GLFW.GLFW_RELEASE) {
+        if ((Timeline.clientFrozen && (client.currentScreen != null || escape) || MenuHold.handsOff(client) && !escape || Curtain.up()) && action != GLFW.GLFW_RELEASE) {
             ci.cancel();
             return;
         }
         if (action == GLFW.GLFW_PRESS) ScreenKeys.onPress(client, input);
-        if (action == GLFW.GLFW_REPEAT && client.world != null && client.currentScreen == null && Retake.isOurKey(input)) {
+        if (action == GLFW.GLFW_REPEAT && client.world != null && client.currentScreen == null && RetakeClient.isOurKey(input)) {
             ci.cancel();
         }
+    }
+
+    /** What a key writes comes by itself, over and over while it's held, like the rewind key on a saved frame with the chat open. */
+    @Inject(method = "onChar", at = @At("HEAD"), cancellable = true)
+    private void retake$noTyping(long window, CharInput input, CallbackInfo ci) {
+        if (Timeline.clientFrozen || Curtain.up() || MenuHold.handsOff(MinecraftClient.getInstance())) ci.cancel();
     }
 
     @WrapOperation(method = "onChar", at = @At(value = "INVOKE",

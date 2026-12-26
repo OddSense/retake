@@ -1,4 +1,3 @@
-import com.studiobing.retake.state.Access;
 import java.lang.reflect.*;
 import java.util.*;
 import net.minecraft.core.*;
@@ -36,7 +35,7 @@ public class DryChunks {
     public static void main(String[] a) throws Exception {
         net.minecraft.SharedConstants.tryDetectVersion();
         net.minecraft.server.Bootstrap.bootStrap();
-        ALIKE = Arrays.stream(Access.class.getDeclaredMethods()).filter(m -> m.getName().equals("storedAlike")).findFirst().orElseThrow();
+        ALIKE = Arrays.stream(com.studiobing.retake.state.WorldAccess.class.getDeclaredMethods()).filter(m -> m.getName().equals("storedAlike")).findFirst().orElseThrow();
         ALIKE.setAccessible(true);
 
         // Loaded, but not alive.

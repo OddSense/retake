@@ -4,7 +4,7 @@ public class DryRun {
     static final sun.misc.Unsafe U; static { try { Field f = sun.misc.Unsafe.class.getDeclaredField("theUnsafe"); f.setAccessible(true); U = (sun.misc.Unsafe) f.get(null); } catch (Exception e) { throw new RuntimeException(e); } }
     static Random r = new Random(5);
     public static void main(String[] a) throws Exception {
-        net.minecraft.SharedConstants.tryDetectVersion(); net.minecraft.server.Bootstrap.bootStrap();
+        net.minecraft.SharedConstants.tryDetectVersion(); net.minecraft.server.Bootstrap.bootStrap(); com.studiobing.retake.copy.ScreenRules.add();
         int ok = 0, skipped = 0, bad = 0;
         for (String l : Files.readAllLines(Path.of(a[0]))) {
             String[] p = l.split("\t"); if (!p[0].equals("OWNED") || !p[1].startsWith("net.minecraft")) continue;

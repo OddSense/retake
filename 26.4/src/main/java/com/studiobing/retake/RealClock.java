@@ -20,6 +20,7 @@ public final class RealClock {
         Access.shiftChat(client.gui.chatListener(), millis);
         Access.shiftToasts(client.gui.toastManager(), millis);
         Access.shiftScreen(client.gui.screen(), millis);
+        Access.shiftCounted(client, millis);
     }
 
     /*

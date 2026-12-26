@@ -1,10 +1,10 @@
 package com.studiobing.retake;
 
 import com.studiobing.retake.copy.Copier;
-import com.studiobing.retake.state.Access;
 import com.studiobing.retake.state.Resync;
 import com.studiobing.retake.state.ServerState;
-import net.minecraft.client.MinecraftClient;
+import com.studiobing.retake.state.WorldAccess;
+import net.minecraft.network.PacketApplyBatcher;
 import net.minecraft.network.listener.PacketListener;
 import net.minecraft.network.packet.Packet;
 import net.minecraft.network.packet.c2s.common.ClientOptionsC2SPacket;
@@ -22,48 +22,64 @@ import net.minecraft.network.packet.c2s.play.PlayerInputC2SPacket;
 import net.minecraft.network.packet.c2s.play.PlayerLoadedC2SPacket;
 import net.minecraft.network.packet.c2s.play.PlayerSessionC2SPacket;
 import net.minecraft.network.packet.c2s.play.TeleportConfirmC2SPacket;
-import net.minecraft.network.packet.s2c.play.UpdateTickRateS2CPacket;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.integrated.IntegratedServer;
+import net.minecraft.server.network.ServerConfigurationNetworkHandler;
 import net.minecraft.server.network.ServerPlayNetworkHandler;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.text.Text;
 import org.jspecify.annotations.Nullable;
 
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /**
- * Friends in your world. Time in it is yours alone: only whoever opened the world can save, rewind and slow it down, and
- * everyone else goes along. This is the host's side of that, {@link Follower} is a friend's.
+ * Friends in your world. Time in it is up to one player alone: only the {@link Moderator} can save, rewind and slow it down,
+ * and everyone else goes along. This is the host's side of that, {@link Follower} is a friend's.
  *
- * <p>A friend who has this mod too gets a rewind that's as clean as yours: their game copies itself at every save, goes
- * back with the world and carries on at the same moment. For one who doesn't have it, or whose game has no copy of that
- * save because they came later, the world tells their game everything that's different now (see {@link Resync}).
+ * <p>Everyone has this mod, or they can't come in (see {@link Door}). So a friend gets a rewind that's as clean as yours:
+ * their game copies itself at every save, goes back with the world and carries on at the same moment. If it has no copy of
+ * that save because they came later, the world tells it everything that's different now (see {@link Resync}).
  */
 public final class Party {
-    /** The game's usual tick rate, and the slowest a game without this mod can be made to run at. */
-    private static final int FULL = 20, SLOWEST = 1;
+    /** The game's usual tick rate. */
+    private static final int FULL = 20;
     /** A rewind doesn't wait any longer than this for friends to be back as well. They carry on a little later then. */
     private static final long MAX_WAIT_MILLIS = 2000;
+    /** Theirs is the screen that's recorded, so they get as long as you would (see {@link Timeline}), and a bit for the way there. */
+    private static final long MAX_WAIT_FOR_MODERATOR_MILLIS = 16000;
     private static final long BEAT_NANOS = 5_000_000_000L;
     /** A game that hasn't copied itself by now, or isn't back by now, never will. */
     private static final long GIVE_UP_NANOS = 20_000_000_000L;
-
-    enum Kind { UNKNOWN, PLAIN, RETAKE }
+    /** A single slow copy doesn't make a slow computer. */
+    private static final int SMOOTH = 8;
 
     /** One friend's connection. If they leave and come back it's another one. */
     static final class Guest {
+        final Wire.Person person;
         final PacketListener listener;
+        final long came = System.nanoTime();
         /** To their game, and what's handled as if it had just come from there. */
         private final Consumer<Packet<?>> wire, catchUp;
-        volatile Kind kind = Kind.UNKNOWN;
+        /** Their game has answered. A player that's made up by another mod never does, so nothing may wait for it. */
+        volatile boolean met;
+        /** They see everything there is to see, and there's a save from when they came in. */
+        volatile boolean ready, welcomed;
+        /** For how long their game stands still for a quiet save, in milliseconds. */
+        volatile double stands;
+        /** What their game is sending right now, by what it's about. Only their connection's thread uses it. */
+        final Map<Integer, ByteArrayOutputStream> parcels = new HashMap<>();
         /** Nothing but signals goes out to them: a rewind is putting the world back. */
         volatile boolean mute;
         /** What they do doesn't count until their game has caught up. */
@@ -72,8 +88,8 @@ public final class Party {
         volatile boolean exact;
         /** The save it's going back to, until it's there, or -1. */
         private int goingTo = -1;
-        /** Rewinds their game hasn't said anything about yet. Only the answer to the last one counts. */
-        private int unanswered;
+        /** Rewinds their game hasn't said anything about yet, each with what they had just written at that save. */
+        private final Deque<List<Packet<?>>> unanswered = new ArrayDeque<>();
         private long since;
         /** They couldn't, so they have to be told everything. */
         private volatile boolean lost;
@@ -83,13 +99,19 @@ public final class Party {
         /** Which keys they were last holding, if that got lost. */
         private @Nullable Packet<?> input, sprint;
         /** What they wrote while the world stood still. */
-        final Queue<Packet<?>> said = new ConcurrentLinkedQueue<>();
+        private final List<Packet<?>> said = new ArrayList<>();
+        /** What they wrote before a rewind that their own game makes too, in case it can't. The first so many were in line before the rest. */
+        private final List<Packet<?>> undone = new ArrayList<>();
+        private int undoneInLine;
+        /** What they had just written at the save their game goes back to, until the world has read it again. */
+        private List<Packet<?>> justWritten = List.of();
         /** What their game shows, from right before a rewind, if it can't go back by itself. */
         private Resync.@Nullable Known known;
         /** Their connection as it was before the rewind. */
         private Copier.@Nullable Node before;
 
-        Guest(PacketListener listener, Consumer<Packet<?>> wire, Consumer<Packet<?>> catchUp) {
+        Guest(Wire.Person person, PacketListener listener, Consumer<Packet<?>> wire, Consumer<Packet<?>> catchUp) {
+            this.person = person;
             this.listener = listener;
             this.wire = wire;
             this.catchUp = catchUp;
@@ -109,8 +131,6 @@ public final class Party {
         synchronized void synced(int number) {
             if (number != syncing) return;
             syncing = -1;
-            // The menu may have opened in the meantime. Then the next one of these is on its way when it closes.
-            if (held && kind == Kind.PLAIN) return;
             deaf = false;
             if (input != null) catchUp.accept(input);
             if (sprint != null) catchUp.accept(sprint);
@@ -125,8 +145,35 @@ public final class Party {
                     || command.getMode() == ClientCommandC2SPacket.Mode.STOP_SPRINTING)) sprint = packet;
         }
 
+        /**
+         * Something about chat, which the game doesn't put in line with everything else. Both sides keep count of it, though, so
+         * here it is, and a save knows of it like of anything else they do.
+         */
+        synchronized void says(Packet<?> packet) {
+            if (!unanswered.isEmpty()) undone.add(packet);
+            else if (Side.frozen || lost || !said.isEmpty()) said.add(packet);
+            else catchUp.accept(packet);
+        }
+
+        synchronized void chatGoesOn() {
+            if (Side.frozen || lost) return;
+            said.forEach(catchUp);
+            said.clear();
+        }
+
+        /** This was still in line when the world went back, and so did they. */
+        synchronized void undo(Packet<?> packet) {
+            if (chat(packet)) undone.add(undoneInLine++, packet);
+        }
+
+        /** Their game has said how the last rewind went, so what comes from now on is from after it. */
+        private void forgetUndone() {
+            undone.clear();
+            undoneInLine = 0;
+        }
+
         /** The world is about to go back to a save. */
-        synchronized void stop(int number, boolean copied) {
+        synchronized void stop(int number, boolean copied, List<Packet<?>> writtenThen) {
             exact = copied;
             deaf = true;
             lost = false;
@@ -135,8 +182,17 @@ public final class Party {
             input = sprint = null;
             goingTo = copied ? number : -1;
             since = System.nanoTime();
-            if (!copied) return;
-            unanswered++;
+            if (!copied) {
+                // They're still at the save before, or on their way there.
+                said.addAll(0, justWritten);
+                justWritten = List.of();
+                return;
+            }
+            justWritten = writtenThen;
+            if (unanswered.isEmpty()) forgetUndone();
+            undone.addAll(said);
+            said.clear();
+            unanswered.add(writtenThen);
             send(Signal.REWIND.ping(number));
         }
 
@@ -150,25 +206,38 @@ public final class Party {
         }
 
         /** Their game said how a rewind went. Returns whether it was the last one, and not one that's long over. */
-        synchronized boolean answered() {
-            return unanswered == 0 || --unanswered == 0;
+        synchronized boolean answered(boolean went) {
+            List<Packet<?>> then = unanswered.poll();
+            if (unanswered.isEmpty()) return true;
+            if (went) {
+                // In case they can't go on to the next one, this is where they are.
+                forgetUndone();
+                undone.addAll(then);
+                undoneInLine = then.size();
+            }
+            return false;
         }
 
         /** Their game is back. If the world has carried on already, what they were doing at the save happens now. */
         synchronized void back(int number) {
+            forgetUndone();
             if (goingTo != number) return;
             goingTo = -1;
             deaf = false;
-            if (later != null) for (Save.Pending p : later) catchUp.accept(p.packet());
+            if (later != null) catchUp(later);
             later = null;
         }
 
         /** Their game can't go back. Returns whether the world has carried on already, so that they have to be told now. */
         synchronized boolean cant(int number) {
+            // They did say it.
+            said.addAll(0, undone);
+            forgetUndone();
             if (goingTo != number) return false;
             goingTo = -1;
             exact = false;
             lost = true;
+            justWritten = List.of();
             boolean now = later != null;
             later = null;
             return now;
@@ -179,8 +248,13 @@ public final class Party {
             mute = false;
             if (!exact) return false;
             if (goingTo >= 0) later = new ArrayList<>(theirs);
-            else for (Save.Pending p : theirs) catchUp.accept(p.packet());
+            else catchUp(theirs);
             return true;
+        }
+
+        private void catchUp(List<Save.Pending> theirs) {
+            for (Save.Pending p : theirs) catchUp.accept(p.packet());
+            justWritten = List.of();
         }
     }
 
@@ -204,10 +278,10 @@ public final class Party {
         void tellAll(Guest guest) {
             ServerPlayerEntity player = player(guest);
             Retake.LOG.warn("{} couldn't go back by themselves", player.getName().getString());
-            Access.lookAway(player);
+            WorldAccess.lookAway(player);
             // The connection was put back together with the world, but their end of it wasn't.
             if (guest.before != null) {
-                Runnable keepAlive = Access.keepAlive(player.networkHandler);
+                Runnable keepAlive = WorldAccess.keepAlive(player.networkHandler);
                 new Copier.Restore().root(guest.before);
                 keepAlive.run();
             }
@@ -216,15 +290,30 @@ public final class Party {
         }
 
         void show(Guest guest) {
-            Access.lookAround(player(guest));
+            WorldAccess.lookAround(player(guest));
         }
 
-        void steady(Guest guest) {
-            Resync.steady(player(guest));
+        /** They weren't in the game at the save the world goes back to, so they aren't anymore. */
+        void sendAway(Guest guest) {
+            ServerPlayerEntity player = player(guest);
+            Text why = beforeJoining();
+            Retake.LOG.info("{} wasn't in the game yet", player.getName().getString());
+            player.networkHandler.disconnect(why);
+            WorldAccess.takeOut(player, why);
+        }
+
+        /** Only a game without this mod, or with one that's too old or too new, gets this far and has to go. */
+        void refuse(Guest guest, Text why) {
+            player(guest).networkHandler.disconnect(why);
+        }
+
+        boolean isOperator(Guest guest) {
+            ServerPlayerEntity player = player(guest);
+            return WorldAccess.isOperator(player);
         }
 
         boolean connected(Guest guest) {
-            return Access.connection((ServerPlayNetworkHandler) guest.listener).isOpen();
+            return WorldAccess.connection((ServerPlayNetworkHandler) guest.listener).isOpen();
         }
 
         void onServer(Runnable what) {
@@ -238,7 +327,7 @@ public final class Party {
     private static final Map<PacketListener, Guest> GUESTS = new ConcurrentHashMap<>();
     /** Saves that some friend's game hasn't copied itself for yet. */
     private static final List<Save> OPEN = new CopyOnWriteArrayList<>();
-    private static volatile @Nullable IntegratedServer server;
+    private static volatile @Nullable MinecraftServer server;
     private static volatile @Nullable PacketListener host;
     /** Whether the saves menu is open, and the tick rate right now. */
     private static volatile boolean held;
@@ -248,23 +337,23 @@ public final class Party {
     // ================================================================ who's here
 
     /** Server thread, end of every tick. */
-    static void tick(IntegratedServer now) {
-        ServerPlayerEntity you = Timeline.you(now);
+    static void tick(MinecraftServer now) {
+        ServerPlayerEntity you = Side.here.you(now);
         if (server != now) {
             clear();
             server = now;
         }
-        if (you == null) return;
-        host = you.networkHandler;
+        if (you == null && Side.here.hosted()) return;
+        host = you == null ? null : you.networkHandler;
         List<ServerPlayerEntity> players = now.getPlayerManager().getPlayerList();
-        if (players.size() == 1 && GUESTS.isEmpty()) return;
+        if (players.size() <= (you == null ? 0 : 1) && GUESTS.isEmpty()) return;
         for (ServerPlayerEntity player : players) {
             if (player == you || GUESTS.containsKey(player.networkHandler)) continue;
-            Guest guest = new Guest(player.networkHandler, Access.connection(player.networkHandler)::send,
-                    packet -> Access.add(now.getPacketApplyBatcher(), player.networkHandler, packet));
-            GUESTS.put(player.networkHandler, guest);
+            Reopen.arrives(player);
             ServerState.arrived(player);
-            guest.send(Signal.HELLO.ping(Signal.VERSION));
+            Guest guest = add(new Wire.Person(player.getUuid(), player.getGameProfile().name()), player.networkHandler, WorldAccess.connection(player.networkHandler)::send,
+                    packet -> WorldAccess.add(now.getPacketApplyBatcher(), player.networkHandler, packet));
+            guest.welcomed = Reopen.returns(player);
         }
         for (Guest guest : GUESTS.values()) {
             if (players.stream().noneMatch(player -> player.networkHandler == guest.listener)) left(guest);
@@ -274,36 +363,49 @@ public final class Party {
         OPEN.removeIf(save -> save.asked.isEmpty());
     }
 
-    private static void left(Guest guest) {
+    static void left(Guest guest) {
         GUESTS.remove(guest.listener);
         for (Save save : OPEN) save.asked.remove(guest.listener);
         for (Save save : Saves.active) save.copied.remove(guest.listener);
-        if (GUESTS.values().stream().noneMatch(other -> id(other).equals(id(guest)))) ServerState.left(id(guest));
     }
 
-    private static java.util.UUID id(Guest guest) {
-        return player(guest).getUuid();
+    static Text beforeJoining() {
+        return Text.translatableWithFallback("retake.door.before_joining", "World rewound to before joining");
     }
 
     private static ServerPlayerEntity player(Guest guest) {
         return ((ServerPlayNetworkHandler) guest.listener).player;
     }
 
-    /** Adds a made-up one, for tests. */
-    static Guest add(PacketListener listener, Consumer<Packet<?>> wire, Consumer<Packet<?>> catchUp) {
-        Guest guest = new Guest(listener, wire, catchUp);
-        GUESTS.put(listener, guest);
+    /** Someone came in. They're told what's going on, all in one go, so nothing can change in between. */
+    static Guest add(Wire.Person person, PacketListener listener, Consumer<Packet<?>> wire, Consumer<Packet<?>> catchUp) {
+        Guest guest = new Guest(person, listener, wire, catchUp);
+        synchronized (GUESTS) {
+            GUESTS.put(listener, guest);
+            guest.send(Signal.HELLO.ping(Signal.VERSION));
+            if (held) guest.send(Signal.HOLD.ping(1));
+            if (rate != FULL) guest.send(Signal.PACE.ping(rate));
+        }
         return guest;
     }
 
     static void clear() {
         GUESTS.clear();
         OPEN.clear();
-        ServerState.allLeft();
+        Moderator.clear();
+        // The world may still be running when you leave it. Then it forgets them itself, once it's closed.
+        MinecraftServer now = server;
+        if (now == null || now.isOnThread()) ServerState.allLeft();
         host = null;
         server = null;
         held = false;
         rate = FULL;
+    }
+
+    /** Whether someone with this name is here. */
+    static boolean here(String name) {
+        for (Guest guest : GUESTS.values()) if (guest.person.name().equals(name)) return true;
+        return false;
     }
 
     static boolean isGuest(PacketListener listener) {
@@ -315,6 +417,59 @@ public final class Party {
         return !GUESTS.isEmpty();
     }
 
+    static boolean here(Guest guest) {
+        return GUESTS.get(guest.listener) == guest;
+    }
+
+    /** Any thread. */
+    static @Nullable Guest guestAt(PacketListener listener) {
+        return GUESTS.get(listener);
+    }
+
+    /** The friend with this id, if their game has answered. */
+    static @Nullable Guest guest(UUID id) {
+        for (Guest guest : GUESTS.values()) if (guest.met && guest.person.id().equals(id)) return guest;
+        return null;
+    }
+
+    /** Every friend whose game has answered, whoever came first being first. */
+    static List<Guest> met() {
+        return GUESTS.values().stream().filter(guest -> guest.met).sorted(Comparator.comparingLong(guest -> guest.came)).toList();
+    }
+
+    /** Someone who has just come in and sees everything now, but there's no save of that yet. */
+    static @Nullable Guest newcomer() {
+        for (Guest guest : GUESTS.values()) if (guest.ready && !guest.welcomed) return guest;
+        return null;
+    }
+
+    /** Whether everyone who's here now was in the game at this save. */
+    static boolean allThere(Save save) {
+        Set<UUID> people = save.people;
+        if (people == null) return true;
+        for (Guest guest : GUESTS.values()) if (!people.contains(guest.person.id())) return false;
+        return true;
+    }
+
+    /** Whether the moderator's game can go back to this save by itself. Nobody would want to see a jump on the screen that's recorded. */
+    static boolean moderatorHas(Save save) {
+        for (Guest guest : GUESTS.values()) if (Moderator.is(guest.listener)) return save.copied.contains(guest.listener);
+        return true;
+    }
+
+    /** For how long the slowest friend's game stands still for a quiet save, in milliseconds. */
+    static double slowest() {
+        double most = 0;
+        for (Guest guest : GUESTS.values()) most = Math.max(most, guest.stands);
+        return most;
+    }
+
+    /** Every friend whose game has answered, except for one of them. */
+    static List<Wire.Person> others(@Nullable Guest except) {
+        return GUESTS.values().stream().filter(guest -> guest.met && guest != except).map(guest -> guest.person)
+                .sorted(Comparator.comparing(Wire.Person::name)).toList();
+    }
+
     /** Whether this player's game shows the save's own moment after a rewind: yours, or one that goes back by itself. */
     public static boolean exact(Object listener) {
         if (isHost(listener)) return true;
@@ -324,7 +479,7 @@ public final class Party {
 
     public static boolean isHost(Object listener) {
         PacketListener you = host;
-        return you == null || listener == you;
+        return you == null ? Side.here.hosted() : listener == you;
     }
 
     // ================================================================ what they say
@@ -338,15 +493,23 @@ public final class Party {
         if (guest == null) return true;
         int value = Signal.value(packet.getParameter());
         switch (signal) {
-            case HELLO -> met(guest, Kind.PLAIN);
-            case HI -> met(guest, value == Signal.VERSION ? Kind.RETAKE : Kind.PLAIN);
+            // Sent back as it was, so nobody there understood it.
+            case HELLO -> refuse(guest, 0);
+            case HI -> {
+                if (value == Signal.VERSION) guest.met = true;
+                else refuse(guest, value);
+            }
             case SYNC -> guest.synced(value);
             case BACK -> {
-                if (guest.answered()) guest.back(value);
+                if (guest.answered(true)) guest.back(value);
+                Side.here.wake();
             }
             case CANT -> {
-                if (guest.answered()) cant(guest, value);
+                if (guest.answered(false)) cant(guest, value);
+                Side.here.wake();
             }
+            case READY -> guest.ready = true;
+            case TOOK -> guest.stands += (value / 10.0 - guest.stands) / SMOOTH;
             case DROPPED -> {
                 for (Save save : Saves.active) if (save.number == value) {
                     save.asked.remove(listener);
@@ -358,15 +521,18 @@ public final class Party {
         return true;
     }
 
-    private static void met(Guest guest, Kind kind) {
-        guest.kind = kind;
-        // They may have come while the menu is open, or in slow motion.
-        if (held) hold(guest);
-        if (rate != FULL && (kind == Kind.RETAKE || !held)) pace(guest);
+    private static void refuse(Guest guest, int version) {
+        hands.onServer(() -> hands.refuse(guest, Door.reason(version)));
     }
 
     private static void cant(Guest guest, int number) {
         if (guest.cant(number)) hands.onServer(() -> tellAll(guest));
+        else guest.chatGoesOn();
+    }
+
+    /** Whether this answer says how far their game was. It has to be handled in order with everything they sent before it. */
+    public static boolean waitsInLine(CommonPongC2SPacket packet) {
+        return Signal.of(packet.getParameter()) == Signal.SAVED;
     }
 
     // ================================================================ saving
@@ -375,7 +541,7 @@ public final class Party {
     static void saved(Save save) {
         save.askedAt = System.nanoTime();
         for (Guest guest : GUESTS.values()) {
-            if (guest.kind != Kind.RETAKE || guest.away() || guest.lost) continue;
+            if (!guest.met || guest.away() || guest.lost) continue;
             save.asked.add(guest.listener);
             guest.send(Signal.SAVE.ping(save.number));
         }
@@ -387,11 +553,22 @@ public final class Party {
         if (OPEN.isEmpty()) return;
         if (packet instanceof CommonPongC2SPacket pong && Signal.of(pong.getParameter()) == Signal.SAVED) {
             int number = Signal.value(pong.getParameter());
-            for (Save save : OPEN) if (save.number == number && save.asked.remove(listener)) save.copied.add(listener);
+            Guest guest = GUESTS.get(listener);
+            for (Save save : OPEN) {
+                if (save.number != number || !save.asked.remove(listener)) continue;
+                save.copied.add(listener);
+                if (guest != null) Side.here.copied(guest, save);
+            }
             OPEN.removeIf(save -> save.asked.isEmpty());
             return;
         }
         for (Save save : OPEN) if (save.asked.contains(listener)) save.toServer.add(new Save.Pending(listener, packet));
+    }
+
+    /** Whether someone's game is still copying itself for a save that's meant to be kept. */
+    static boolean copying() {
+        for (Save save : OPEN) if (!save.quiet && !save.asked.isEmpty()) return true;
+        return false;
     }
 
     /** A save is let go of, so nobody needs a copy of it anymore. */
@@ -408,60 +585,28 @@ public final class Party {
 
     /** Render thread: the saves menu opened or closed. */
     static void hold(boolean on) {
-        if (held == on) return;
-        held = on;
-        for (Guest guest : GUESTS.values()) {
-            if (on) hold(guest);
-            else letGo(guest);
-        }
-    }
-
-    private static void hold(Guest guest) {
-        switch (guest.kind) {
-            case RETAKE -> guest.send(Signal.HOLD.ping(1));
-            case PLAIN -> {
-                // Their game can't be stopped, only slowed down a lot, and whatever they still get to do doesn't count.
-                guest.deaf = true;
-                pace(guest);
-            }
-            case UNKNOWN -> { }
-        }
-    }
-
-    private static void letGo(Guest guest) {
-        switch (guest.kind) {
-            case RETAKE -> guest.send(Signal.HOLD.ping(0));
-            case PLAIN -> hands.onServer(() -> {
-                // If the menu closed for a rewind, that takes care of everything itself.
-                if (held || guest.mute || !GUESTS.containsKey(guest.listener)) return;
-                hands.steady(guest);
-                pace(guest);
-                guest.sync();
-            });
-            case UNKNOWN -> { }
+        synchronized (GUESTS) {
+            if (held == on) return;
+            held = on;
+            for (Guest guest : GUESTS.values()) guest.send(Signal.HOLD.ping(on ? 1 : 0));
         }
     }
 
     /** Render thread: from about now on the game runs at this tick rate. */
     static void pace(int now) {
-        rate = now;
-        for (Guest guest : GUESTS.values()) if (guest.kind == Kind.RETAKE || !held) pace(guest);
+        synchronized (GUESTS) {
+            rate = now;
+            for (Guest guest : GUESTS.values()) guest.send(Signal.PACE.ping(now));
+        }
     }
 
-    private static void pace(Guest guest) {
-        if (guest.kind == Kind.RETAKE) guest.send(Signal.PACE.ping(rate));
-        if (guest.kind != Kind.PLAIN) return;
-        MinecraftServer now = server;
-        float usual = now == null ? FULL : now.getTickManager().getTickRate();
-        boolean stopped = now != null && now.getTickManager().isFrozen();
-        // A world that's stopped still lets players walk around at full speed, so for the menu it mustn't be.
-        boolean still = held || guest.mute;
-        guest.send(new UpdateTickRateS2CPacket(still ? SLOWEST : Math.max(SLOWEST, usual * rate / FULL), stopped && !still));
-    }
-
-    /** Render thread, start of every frame. */
-    static void onFrame() {
-        if (GUESTS.isEmpty() || !held && rate == FULL && !Timeline.clientFrozen) return;
+    /**
+     * Start of every frame, or before every tick of a server.
+     *
+     * @param frozen whether everything stands still for a rewind
+     */
+    static void onFrame(boolean frozen) {
+        if (GUESTS.isEmpty() || !held && rate == FULL && !frozen) return;
         long now = System.nanoTime();
         if (now - lastBeat < BEAT_NANOS) return;
         lastBeat = now;
@@ -471,10 +616,31 @@ public final class Party {
     // ================================================================ rewinding
 
     /** Server thread, right before the world is put back. */
-    static void stop(IntegratedServer now, Save save) {
+    static void stop(MinecraftServer now, Save save) {
         // Someone may have come in this very moment.
         tick(now);
+        sendAway(save);
         stop(save);
+    }
+
+    /** Whoever wasn't in the game at the save leaves it. Before anything is put back, so what they have goes with them. */
+    static void sendAway(Save save) {
+        Set<UUID> people = save.people;
+        if (people == null) return;
+        for (Guest guest : GUESTS.values()) {
+            if (people.contains(guest.person.id())) continue;
+            hands.sendAway(guest);
+            left(guest);
+        }
+    }
+
+    /** The same for whoever's game never answered. It can't be told to leave the world for a moment. */
+    static void sendAwaySilent() {
+        for (Guest guest : GUESTS.values()) {
+            if (guest.met) continue;
+            hands.sendAway(guest);
+            left(guest);
+        }
     }
 
     static void stop(Save save) {
@@ -484,24 +650,21 @@ public final class Party {
         }
         OPEN.clear();
         for (Guest guest : GUESTS.values()) {
-            boolean exact = guest.kind == Kind.RETAKE && save.copied.contains(guest.listener);
+            boolean exact = save.copied.contains(guest.listener);
             guest.before = null;
             guest.known = null;
             if (exact) hands.remember(guest);
             else hands.look(guest, save);
             guest.mute = true;
-            guest.stop(save.number, exact);
-            if (exact) continue;
-            if (guest.kind == Kind.RETAKE) guest.send(Signal.HOLD.ping(1));
-            else pace(guest);
+            guest.stop(save.number, exact, save.toServer.stream().filter(p -> p.listener() == guest.listener).<Packet<?>>map(Save.Pending::packet).filter(Party::chat).toList());
+            if (!exact) guest.send(Signal.HOLD.ping(1));
         }
     }
 
-    /** Render thread: whether everyone's game that can go back by itself has done so. Doesn't take forever. */
+    /** Whether everyone's game that can go back by itself has done so. Doesn't take forever. */
     static boolean everyoneBack(long millis) {
-        if (millis > MAX_WAIT_MILLIS) return true;
         for (Guest guest : GUESTS.values()) {
-            if (guest.away() && hands.connected(guest)) return false;
+            if (millis <= (Moderator.is(guest.listener) ? MAX_WAIT_FOR_MODERATOR_MILLIS : MAX_WAIT_MILLIS) && guest.away() && hands.connected(guest)) return false;
         }
         return true;
     }
@@ -509,8 +672,12 @@ public final class Party {
     /** Server thread: throws away everything that's waiting to be handled, except what has nothing to do with the world. */
     static void clear(Queue<?> waiting) {
         waiting.removeIf(entry -> {
-            Guest guest = GUESTS.get(Access.entryListener(entry));
-            return guest == null || guest.exact || !bookkeeping(Access.entryPacket(entry));
+            PacketListener listener = WorldAccess.entryListener(entry);
+            Guest guest = GUESTS.get(listener);
+            // Someone who's still on their way in would wait forever if their game's answer got lost.
+            if (guest == null) return !(listener instanceof ServerConfigurationNetworkHandler);
+            if (guest.exact) guest.undo(WorldAccess.entryPacket(entry));
+            return guest.exact || !bookkeeping(WorldAccess.entryPacket(entry));
         });
     }
 
@@ -540,10 +707,13 @@ public final class Party {
     private static void carryOn(Guest guest) {
         guest.before = null;
         guest.lost = false;
-        if (guest.kind == Kind.RETAKE) guest.send(Signal.HOLD.ping(held ? 1 : 0));
-        pace(guest);
+        synchronized (GUESTS) {
+            guest.send(Signal.HOLD.ping(held ? 1 : 0));
+            guest.send(Signal.PACE.ping(rate));
+        }
         guest.sync();
         hands.show(guest);
+        guest.chatGoesOn();
     }
 
     // ================================================================ in between
@@ -557,27 +727,21 @@ public final class Party {
         return true;
     }
 
-    /** Any thread: whether something about chat has to wait until the world carries on, or will never have been said. */
-    public static boolean chatWaits(PacketListener listener, Packet<?> packet) {
-        if (GUESTS.isEmpty()) return false;
+    /** The thread of their connection: puts something about chat in line, now or once the world carries on. */
+    public static void says(PacketListener listener, Packet<?> packet, PacketApplyBatcher line) {
         Guest guest = GUESTS.get(listener);
-        if (guest == null) return false;
-        if (guest.deaf && guest.exact) return true;
-        if (!Timeline.serverFrozen) return false;
-        guest.said.add(packet);
-        return true;
+        if (guest == null) WorldAccess.add(line, listener, packet);
+        else guest.says(packet);
     }
 
     /** Server thread: the world runs again, and so does the chat. */
     static void chatGoesOn() {
-        for (Guest guest : GUESTS.values()) {
-            for (Packet<?> packet; (packet = guest.said.poll()) != null; ) say(guest.listener, packet);
-        }
+        for (Guest guest : GUESTS.values()) guest.chatGoesOn();
     }
 
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    private static void say(PacketListener listener, Packet packet) {
-        packet.apply(listener);
+    private static boolean chat(Packet<?> packet) {
+        return packet instanceof ChatMessageC2SPacket || packet instanceof ChatCommandSignedC2SPacket || packet instanceof CommandExecutionC2SPacket
+                || packet instanceof MessageAcknowledgmentC2SPacket;
     }
 
     /** Any thread: whether nothing may be sent to this player right now. */
@@ -590,15 +754,9 @@ public final class Party {
     /** What two games keep count of together. If one of these got lost, the count would be off from then on. */
     private static boolean bookkeeping(Packet<?> packet) {
         return packet instanceof AcknowledgeChunksC2SPacket || packet instanceof CommonPongC2SPacket || packet instanceof TeleportConfirmC2SPacket
-                || packet instanceof PlayerSessionC2SPacket || packet instanceof MessageAcknowledgmentC2SPacket || packet instanceof PlayerLoadedC2SPacket
+                || packet instanceof PlayerSessionC2SPacket || packet instanceof PlayerLoadedC2SPacket || chat(packet)
                 || packet instanceof ClientOptionsC2SPacket || packet instanceof CustomPayloadC2SPacket || packet instanceof ResourcePackStatusC2SPacket
-                || packet instanceof AcknowledgeReconfigurationC2SPacket || packet instanceof ChatMessageC2SPacket
-                || packet instanceof ChatCommandSignedC2SPacket || packet instanceof CommandExecutionC2SPacket;
-    }
-
-    /** Whether this game is the one that decides about time. */
-    static boolean inCharge(MinecraftClient client) {
-        return client.getServer() != null;
+                || packet instanceof AcknowledgeReconfigurationC2SPacket;
     }
 
     private Party() {

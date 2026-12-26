@@ -5,7 +5,6 @@ import com.studiobing.retake.Saves;
 import com.studiobing.retake.copy.Copier;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.entity.BlockEntity;
-import net.minecraft.client.MinecraftClient;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
 import net.minecraft.util.math.ChunkPos;
@@ -41,8 +40,8 @@ final class Blocks {
     static void writeSection(WorldChunk chunk, int index, ChunkSection saved, boolean client) {
         ChunkSection[] live = chunk.getSectionArray();
         ChunkSection current = live[index];
-        if (current == saved || Access.storedAlike(current.getBlockStateContainer(), saved.getBlockStateContainer())
-                && Access.storedAlike(current.getBiomeContainer(), saved.getBiomeContainer())) return;
+        if (current == saved || WorldAccess.storedAlike(current.getBlockStateContainer(), saved.getBlockStateContainer())
+                && WorldAccess.storedAlike(current.getBiomeContainer(), saved.getBiomeContainer())) return;
         World world = chunk.getWorld();
         int sectionY = chunk.sectionIndexToCoord(index);
         ChunkPos cp = chunk.getPos();
@@ -85,16 +84,23 @@ final class Blocks {
         if (client) {
             // Changed light schedules its own redraws, so only sections touching a changed block are asked for here.
             redraw = true;
-            var renderer = MinecraftClient.getInstance().worldRenderer;
-            if (otherBiomes) {
-                renderer.scheduleChunkRenders3x3x3(cp.x, sectionY, cp.z);
-                return;
-            }
+            if (otherBiomes) screen.mixColorsAgain(cp);
             for (int i = 0; i < 27; i++) {
-                if ((touched & 1 << i) != 0) renderer.scheduleChunkRender(cp.x + i % 3 - 1, sectionY + i / 9 - 1, cp.z + i / 3 % 3 - 1);
+                if (otherBiomes || (touched & 1 << i) != 0) screen.drawAgain(cp.x + i % 3 - 1, sectionY + i / 9 - 1, cp.z + i / 3 % 3 - 1);
             }
         }
     }
+
+    /** What shows a world. A server has none. */
+    public interface Screen {
+        void drawAgain(int sectionX, int sectionY, int sectionZ);
+
+        /** Grass, leaves and water have other colors there now. */
+        default void mixColorsAgain(ChunkPos pos) {
+        }
+    }
+
+    public static Screen screen = (x, y, z) -> { };
 
     /** The sections that have to be drawn again when the block at this spot changes: its own, and any it borders. */
     static int around(int x, int y, int z) {
@@ -154,14 +160,14 @@ final class Blocks {
         if (chunk.getBlockEntities().get(pos) != r.be()) {
             chunk.addBlockEntity(r.be());
             drawAgain(chunk, pos);
-        } else Access.updateTicker(chunk, r.be());
+        } else WorldAccess.updateTicker(chunk, r.be());
     }
 
     /** A drawn section remembers the chests and signs in it, so it has to be drawn again when one is swapped. */
     private static void drawAgain(WorldChunk chunk, BlockPos pos) {
         if (!chunk.getWorld().isClient()) return;
         redraw = true;
-        MinecraftClient.getInstance().worldRenderer.scheduleChunkRender(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
+        screen.drawAgain(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
     }
 
     /**
@@ -185,17 +191,19 @@ final class Blocks {
     private static void finish(World world) {
         LightingProvider light = world.getChunkManager().getLightingProvider();
         java.util.Set<WorldChunk> chunks = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        for (Changed c : changed) {
-            if (c.chunk.getWorld() != world) continue;
-            chunks.add(c.chunk);
-            if (ChunkLightProvider.needsLightUpdate(c.before, c.after)) light.checkBlock(c.pos);
-            if (world instanceof ServerWorld sw) sw.onBlockStateChanged(c.pos, c.before, c.after);
-        }
+        for (Changed c : changed) if (c.chunk.getWorld() == world) chunks.add(c.chunk);
+        // Before any light is asked for: a server works that out on another thread, which begins once there's enough of it and
+        // doesn't wait for the rest. With the surface of the take that's thrown away it would get it wrong for good.
         for (WorldChunk chunk : chunks) {
             EnumSet<Heightmap.Type> types = EnumSet.noneOf(Heightmap.Type.class);
             for (var e : chunk.getHeightmaps()) types.add(e.getKey());
             Heightmap.populateHeightmaps(chunk, types);
             chunk.getChunkSkyLight().refreshSurfaceY(chunk);
+        }
+        for (Changed c : changed) {
+            if (c.chunk.getWorld() != world) continue;
+            if (ChunkLightProvider.needsLightUpdate(c.before, c.after)) light.checkBlock(c.pos);
+            if (world instanceof ServerWorld sw) sw.onBlockStateChanged(c.pos, c.before, c.after);
         }
         changed.removeIf(c -> c.chunk.getWorld() == world);
     }

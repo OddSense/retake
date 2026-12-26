@@ -1,5 +1,7 @@
 package com.studiobing.retake.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.studiobing.retake.state.Journals;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -10,6 +12,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -41,8 +44,23 @@ public abstract class WorldChunkMixin {
         Journals.beforeChunkReload((LevelChunk) (Object) this);
     }
 
+    @Inject(method = "replaceBiomes", at = @At("HEAD"))
+    private void retake$biomes(FriendlyByteBuf buf, CallbackInfo ci) {
+        Journals.beforeBiomeChange((LevelChunk) (Object) this);
+    }
+
     @Inject(method = "registerTickContainerInLevel", at = @At("HEAD"))
     private void retake$loaded(ServerLevel world, CallbackInfo ci) {
         Journals.onServerChunkLoaded((LevelChunk) (Object) this);
+    }
+
+    @WrapMethod(method = "postProcessGeneration")
+    private void retake$finish(ServerLevel world, Operation<Void> original) {
+        Journals.finish((LevelChunk) (Object) this, () -> original.call(world));
+    }
+
+    @WrapMethod(method = "promotePendingBlockEntity")
+    private BlockEntity retake$read(BlockPos pos, CompoundTag nbt, Operation<BlockEntity> original) {
+        return Journals.read((LevelChunk) (Object) this, pos, () -> original.call(pos, nbt));
     }
 }

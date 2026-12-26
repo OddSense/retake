@@ -55,7 +55,7 @@ public final class Checker {
 
     static void start(MinecraftClient client) {
         Save now = Timeline.inProgress();
-        if (step != null || client.getServer() == null || now != null && !now.quiet) return;
+        if (step != null || client.getServer() == null || !Moderator.you() || now != null && !now.quiet) return;
         report.clear();
         runA = null;
         runB = null;
@@ -63,6 +63,10 @@ public final class Checker {
         Timeline.setChecking(true);
         Timeline.requestSave(client);
         save = Timeline.inProgress();
+        if (save == null) {
+            stop();
+            return;
+        }
         say(client, "retake.check.started");
     }
 
@@ -85,7 +89,10 @@ public final class Checker {
         }
         switch (step) {
             case SAVING -> {
-                if (save.complete()) {
+                // It couldn't be copied.
+                if (!Saves.active.contains(save) && Timeline.inProgress() != save) {
+                    stop();
+                } else if (save.complete()) {
                     startTick = save.server.savedTicks();
                     step = Step.RUN_A;
                 }
@@ -133,7 +140,7 @@ public final class Checker {
     /** Server thread, end of every tick. */
     public static void onServerTick(IntegratedServer server) {
         Step s = step;
-        if (s == null || save == null || Timeline.serverFrozen) return;
+        if (s == null || save == null || Side.frozen) return;
         int ticks = Access.serverTicks(server) - startTick;
         if (ticks != TICKS) return;
         if (s == Step.RUN_A && runA == null) runA = ServerState.snapshot(server);
@@ -209,7 +216,8 @@ public final class Checker {
         stop();
     }
 
-    private static void stop() {
+    /** Render thread. Also when you leave in the middle of it, or the next world would never hear your keys. */
+    static void stop() {
         step = null;
         save = null;
         Timeline.setChecking(false);

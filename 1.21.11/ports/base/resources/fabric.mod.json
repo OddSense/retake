@@ -7,9 +7,10 @@
   "authors": ["OddSense"],
   "license": "ARR",
   "icon": "assets/retake/icon.png",
-  "environment": "client",
+  "environment": "*",
   "entrypoints": {
-    "client": ["com.studiobing.retake.Retake"]
+    "main": ["com.studiobing.retake.Retake"],
+    "client": ["com.studiobing.retake.RetakeClient"]
   },
   "mixins": ["retake.mixins.json"],
   "accessWidener": "retake.accesswidener",

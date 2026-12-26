@@ -19,7 +19,7 @@ import net.minecraft.world.level.entity.EntitySection;
 final class Order {
     static void capture(ServerLevel world, WorldJournal wj) {
         world.entityTickList.forEach(e -> wj.turns.put(e.getUUID(), wj.turns.size()));
-        for (Entity e : Access.allEntities(world)) wj.places.put(e.getUUID(), wj.places.size());
+        for (Entity e : WorldAccess.allEntities(world)) wj.places.put(e.getUUID(), wj.places.size());
         world.blockEntityTickers.forEach(t -> {
             if (t.getPos() != null) wj.blockTurns.putIfAbsent(t.getPos().immutable(), wj.blockTurns.size());
         });

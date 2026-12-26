@@ -2,7 +2,6 @@ package com.studiobing.retake;
 
 import com.studiobing.retake.ui.SavesScreen;
 import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.gui.screen.ConfirmScreen;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.screen.option.KeybindsScreen;
 import net.minecraft.client.gui.widget.TextFieldWidget;
@@ -25,7 +24,7 @@ public final class ScreenKeys {
         // Choosing a new key for something.
         if (screen instanceof KeybindsScreen keys && keys.selectedKeyBinding != null) return;
         if (screen.getFocused() instanceof TextFieldWidget field && field.isActive()) return;
-        for (KeyBinding key : Retake.keys()) {
+        for (KeyBinding key : RetakeClient.keys()) {
             if (key.matchesKey(input)) pressed = key;
         }
     }
@@ -41,22 +40,22 @@ public final class ScreenKeys {
         pressed = null;
         Screen screen = client.currentScreen;
         if (key == null || screen == null || client.world == null) return;
-        if (!Party.inCharge(client) || Timeline.isFrozen() || Curtain.up() || Checker.active()) return;
-        boolean ours = screen instanceof SavesScreen || screen instanceof ConfirmScreen;
-        if (key == Retake.rewindKey) {
-            Retake.rewindToLast();
-        } else if (key == Retake.secondsKey) {
-            Trail.rewind(client);
-        } else if (key == Retake.saveKey) {
+        if (!RetakeClient.inCharge(client) || Timeline.isFrozen() || Curtain.up() || Checker.active()) return;
+        boolean ours = MenuHold.isMenu(screen);
+        if (key == RetakeClient.rewindKey) {
+            RetakeClient.rewindToLast();
+        } else if (key == RetakeClient.secondsKey) {
+            RetakeClient.rewindSeconds(client);
+        } else if (key == RetakeClient.saveKey) {
             // A save would show the menu of saves in its own picture.
-            if (!ours) Timeline.requestSave(client);
-        } else if (key == Retake.slowKey) {
+            if (!ours) RetakeClient.save(client);
+        } else if (key == RetakeClient.slowKey) {
             // Nothing moves behind the menu of saves, so nobody would see what the key just did.
-            if (!ours) SlowMotion.toggle();
+            if (!ours) RetakeClient.slowMotion();
         } else if (screen instanceof SavesScreen) {
             screen.close();
         } else if (!ours) {
-            client.setScreen(new SavesScreen(screen));
+            RetakeClient.openMenu(client, screen);
         }
     }
 

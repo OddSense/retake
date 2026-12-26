@@ -1,8 +1,11 @@
 package com.studiobing.retake.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.studiobing.retake.state.Journals;
 import net.minecraft.block.BlockState;
 import net.minecraft.block.entity.BlockEntity;
+import net.minecraft.nbt.NbtCompound;
 import net.minecraft.network.PacketByteBuf;
 import net.minecraft.server.world.ServerWorld;
 import net.minecraft.util.math.BlockPos;
@@ -41,8 +44,23 @@ public abstract class WorldChunkMixin {
         Journals.beforeChunkReload((WorldChunk) (Object) this);
     }
 
+    @Inject(method = "loadBiomeFromPacket", at = @At("HEAD"))
+    private void retake$biomes(PacketByteBuf buf, CallbackInfo ci) {
+        Journals.beforeBiomeChange((WorldChunk) (Object) this);
+    }
+
     @Inject(method = "addChunkTickSchedulers", at = @At("HEAD"))
     private void retake$loaded(ServerWorld world, CallbackInfo ci) {
         Journals.onServerChunkLoaded((WorldChunk) (Object) this);
+    }
+
+    @WrapMethod(method = "runPostProcessing")
+    private void retake$finish(ServerWorld world, Operation<Void> original) {
+        Journals.finish((WorldChunk) (Object) this, () -> original.call(world));
+    }
+
+    @WrapMethod(method = "loadBlockEntity")
+    private BlockEntity retake$read(BlockPos pos, NbtCompound nbt, Operation<BlockEntity> original) {
+        return Journals.read((WorldChunk) (Object) this, pos, () -> original.call(pos, nbt));
     }
 }

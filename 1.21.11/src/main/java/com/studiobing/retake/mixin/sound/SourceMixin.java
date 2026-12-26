@@ -6,6 +6,7 @@ import com.studiobing.retake.state.SoundState;
 import com.studiobing.retake.state.SourceDuck;
 import com.studiobing.retake.state.StreamDuck;
 import net.minecraft.client.sound.AudioStream;
+import net.minecraft.client.sound.Sound;
 import net.minecraft.client.sound.Source;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.openal.AL10;

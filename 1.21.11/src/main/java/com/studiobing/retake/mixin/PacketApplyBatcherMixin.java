@@ -1,8 +1,10 @@
 package com.studiobing.retake.mixin;
 
-import com.studiobing.retake.Follower;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.studiobing.retake.Party;
-import com.studiobing.retake.Timeline;
+import com.studiobing.retake.Side;
+import com.studiobing.retake.Wire;
 import net.minecraft.network.PacketApplyBatcher;
 import net.minecraft.network.listener.PacketListener;
 import net.minecraft.network.packet.Packet;
@@ -35,17 +37,25 @@ public abstract class PacketApplyBatcherMixin {
         ci.cancel();
         while (!entries.isEmpty()) {
             PacketApplyBatcher.Entry<?> e = entries.peek();
-            if (Timeline.holdAtMarker(e.packet()) || Follower.stopsAt(e.packet())) return;
+            if (Side.here.stopsAt(e.packet())) return;
             entries.poll();
-            if (e.listener() instanceof ServerCommonNetworkHandler) Timeline.onServerApply(e.listener(), e.packet());
-            else if (Follower.takes(e.packet())) continue;
+            if (e.listener() instanceof ServerCommonNetworkHandler) Side.here.handles(e.listener(), e.packet());
+            else if (Side.here.takes(e.packet())) continue;
             e.apply();
         }
     }
 
-    /** Something a friend did in a world that's gone by now. */
+    /** So that everything stays in order while a friend's game puts older messages in front (Follower.carryOn). */
+    @WrapMethod(method = "add")
+    private void retake$inOrder(PacketListener listener, Packet<?> packet, Operation<Void> original) {
+        synchronized (entries) {
+            original.call(listener, packet);
+        }
+    }
+
+    /** Something a friend did in a world that's gone by now, or one of our own messages, which don't wait in line. */
     @Inject(method = "add", at = @At("HEAD"), cancellable = true)
     private void retake$drop(PacketListener listener, Packet<?> packet, CallbackInfo ci) {
-        if (Party.drops(listener, packet)) ci.cancel();
+        if (Wire.takes(listener, packet) || Party.drops(listener, packet)) ci.cancel();
     }
 }

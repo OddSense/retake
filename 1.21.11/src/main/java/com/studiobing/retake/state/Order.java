@@ -19,7 +19,7 @@ import java.util.function.Function;
 final class Order {
     static void capture(ServerWorld world, WorldJournal wj) {
         world.entityList.forEach(e -> wj.turns.put(e.getUuid(), wj.turns.size()));
-        for (Entity e : Access.allEntities(world)) wj.places.put(e.getUuid(), wj.places.size());
+        for (Entity e : WorldAccess.allEntities(world)) wj.places.put(e.getUuid(), wj.places.size());
         world.blockEntityTickers.forEach(t -> {
             if (t.getPos() != null) wj.blockTurns.putIfAbsent(t.getPos().toImmutable(), wj.blockTurns.size());
         });

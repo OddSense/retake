@@ -1,12 +1,11 @@
 package com.studiobing.retake.mixin.client;
 
-import com.mojang.blaze3d.platform.InputConstants;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.studiobing.retake.Curtain;
-import com.studiobing.retake.Follower;
-import com.studiobing.retake.Retake;
+import com.studiobing.retake.MenuHold;
+import com.studiobing.retake.RetakeClient;
 import com.studiobing.retake.ScreenKeys;
 import com.studiobing.retake.Timeline;
 import net.minecraft.client.KeyboardHandler;
@@ -30,14 +29,20 @@ public abstract class KeyboardMixin {
         Minecraft client = Minecraft.getInstance();
         boolean escape = input.key() == InputConstants.KEY_ESCAPE;
         if (action == InputConstants.PRESS) Timeline.onPress(InputConstants.getKey(input));
-        if ((Timeline.clientFrozen && (client.gui.screen() != null || escape) || Follower.handsOff(client) && !escape || Curtain.up()) && action != InputConstants.RELEASE) {
+        if ((Timeline.clientFrozen && (client.gui.screen() != null || escape) || MenuHold.handsOff(client) && !escape || Curtain.up()) && action != InputConstants.RELEASE) {
             ci.cancel();
             return;
         }
         if (action == InputConstants.PRESS) ScreenKeys.onPress(client, input);
-        if (action == InputConstants.REPEAT && client.level != null && client.gui.screen() == null && Retake.isOurKey(input)) {
+        if (action == InputConstants.REPEAT && client.level != null && client.gui.screen() == null && RetakeClient.isOurKey(input)) {
             ci.cancel();
         }
+    }
+
+    /** What a key writes comes by itself, over and over while it's held, like the rewind key on a saved frame with the chat open. */
+    @Inject(method = "charTyped", at = @At("HEAD"), cancellable = true)
+    private void retake$noTyping(long window, CharacterEvent input, CallbackInfo ci) {
+        if (Timeline.clientFrozen || Curtain.up() || MenuHold.handsOff(Minecraft.getInstance())) ci.cancel();
     }
 
     @WrapOperation(method = "charTyped", at = @At(value = "INVOKE",

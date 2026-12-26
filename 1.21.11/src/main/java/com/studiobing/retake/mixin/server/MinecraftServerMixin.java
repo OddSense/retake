@@ -1,24 +1,62 @@
 package com.studiobing.retake.mixin.server;
 
-import com.studiobing.retake.state.Luck;
-import com.studiobing.retake.Checker;
+import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.studiobing.retake.Reopen;
+import com.studiobing.retake.Side;
 import com.studiobing.retake.StoredSaves;
-import com.studiobing.retake.Timeline;
+import com.studiobing.retake.state.Luck;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.integrated.IntegratedServer;
+import net.minecraft.server.world.ServerWorld;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
-/** The server skips its ticks while frozen, and takes saves between two ticks. */
+import java.util.function.BooleanSupplier;
+
+/** The world skips its ticks while it's frozen, and its saves are taken between two of them. */
 @Mixin(MinecraftServer.class)
 public abstract class MinecraftServerMixin {
     @Inject(method = "processPacketsAndTick", at = @At("HEAD"), cancellable = true)
     private void retake$frozen(boolean sprint, CallbackInfo ci) {
         Luck.onServerThread();
-        if (Timeline.serverFrozen) ci.cancel();
+        if (!Side.here.beforeTick((MinecraftServer) (Object) this)) ci.cancel();
+    }
+
+    /** A server's world stands still for the saves menu. In a game that's what its own pause is for. */
+    @Inject(method = "tick", at = @At("HEAD"), cancellable = true)
+    private void retake$stands(BooleanSupplier shouldKeepTicking, CallbackInfo ci) {
+        if (!Side.here.stands()) return;
+        tickNetworkIo();
+        ci.cancel();
+    }
+
+    /** So that nobody's hunger or air goes on either. */
+    @ModifyReturnValue(method = "isPaused", at = @At("RETURN"))
+    private boolean retake$pausedForMenu(boolean paused) {
+        return paused || Side.here.stands();
+    }
+
+    @Shadow
+    public abstract void tickNetworkIo();
+
+    @Shadow
+    private int ticksUntilAutosave;
+
+    /** It would have to wait for a copy that's being made of the world's files, and everyone in it too. So it just comes later. */
+    @Inject(method = "runAutosave", at = @At("HEAD"), cancellable = true)
+    private void retake$later(CallbackInfo ci) {
+        if (!StoredSaves.copying()) return;
+        ticksUntilAutosave = 100;
+        ci.cancel();
+    }
+
+    /** Or "Saving world" would show for a moment in the corner of the screen. */
+    @ModifyReturnValue(method = "isSaving", at = @At("RETURN"))
+    private boolean retake$inSilence(boolean saving) {
+        return saving && !StoredSaves.skipChunks();
     }
 
     /** The game writes its files itself here, so a copy being made of them has to be finished first. */
@@ -27,17 +65,25 @@ public abstract class MinecraftServerMixin {
         StoredSaves.finishCopy();
     }
 
+    /** If the world couldn't be opened again (see {@link Reopen}) there's nothing to write, and trying to would keep the server from closing. */
+    @Inject(method = "save", at = @At("HEAD"), cancellable = true)
+    private void retake$noWorld(boolean suppressLogs, boolean flush, boolean force, CallbackInfoReturnable<Boolean> cir) {
+        if (getOverworld() == null) cir.setReturnValue(false);
+    }
+
+    @Shadow
+    public abstract ServerWorld getOverworld();
+
     @Inject(method = "shutdown", at = @At("HEAD"))
     private void retake$beforeShutdown(CallbackInfo ci) {
-        StoredSaves.finishAll((MinecraftServer) (Object) this);
+        MinecraftServer server = (MinecraftServer) (Object) this;
+        Side.here.closing(server);
+        StoredSaves.finishAll(server);
+        Side.here.closed(server);
     }
 
     @Inject(method = "processPacketsAndTick", at = @At("TAIL"))
     private void retake$tickEnd(boolean sprint, CallbackInfo ci) {
-        if ((Object) this instanceof IntegratedServer server) {
-            Timeline.onServerTickEnd(server);
-            Checker.onServerTick(server);
-            StoredSaves.tick(server);
-        }
+        Side.here.afterTick((MinecraftServer) (Object) this);
     }
 }

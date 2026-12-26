@@ -1,7 +1,5 @@
 package com.studiobing.retake;
 
-import com.studiobing.retake.state.SoundState;
-import net.minecraft.client.MinecraftClient;
 import net.minecraft.util.TimeSupplier;
 import net.minecraft.util.Util;
 import org.jspecify.annotations.Nullable;
@@ -24,7 +22,7 @@ import java.util.Arrays;
  */
 public final class SlowMotion {
     /** The game's usual tick rate. */
-    private static final int FULL = 20;
+    static final int FULL = 20;
     /** The tick rates there are to choose from. */
     public static final int FASTEST = 10, SLOWEST = 1;
 
@@ -54,6 +52,15 @@ public final class SlowMotion {
         on = !on;
     }
 
+    static boolean on() {
+        return on;
+    }
+
+    /** It goes on after a while without a world. */
+    static void again() {
+        on = true;
+    }
+
     static void off() {
         on = false;
     }
@@ -75,18 +82,26 @@ public final class SlowMotion {
         return own == null ? Util.getMeasuringTimeMs() : own.getAsLong() / 1_000_000;
     }
 
-    /** Render thread, start of every frame, after everything that can stop the game or let it go on. */
-    static void onFrame(MinecraftClient client) {
+    /** The tick rate it should be going at, if nothing holds it. */
+    static int wanted() {
+        return on ? Moderator.slowTickRate() : FULL;
+    }
+
+    /** What a real clock says, in nanoseconds. */
+    static long realNanos() {
         if (clock == null) takeOver();
-        // Whatever gets cut out anyway doesn't have to take longer than it does.
-        boolean held = client.world == null || Timeline.clientFrozen || MenuHold.on() || Curtain.up() || Checker.active();
-        // In a friend's world it's up to them.
-        int wanted = !Party.inCharge(client) ? Follower.rate() : on ? Settings.slowTickRate() : FULL;
-        int rate = held ? FULL : wanted;
+        return clock.getAsLong();
+    }
+
+    /**
+     * Before every frame, or every tick of a server: goes on at this tick rate.
+     *
+     * @return when the change happens, in real time, or -1 if there's none
+     */
+    static long goAt(int rate) {
+        long now = realNanos();
         slowed = rate != FULL;
-        boolean changed = rate != paces[paces.length - 1].rate;
-        if (changed) run(client, rate);
-        Turns.onFrame(client, clock.getAsLong(), changed, held);
+        return rate == paces[paces.length - 1].rate ? -1 : change(now, rate);
     }
 
     static void takeOver() {
@@ -96,13 +111,6 @@ public final class SlowMotion {
             long real = own.getAsLong();
             return at(real).game(real);
         };
-    }
-
-    private static void run(MinecraftClient client, int rate) {
-        long now = clock.getAsLong(), from = change(now, rate);
-        TakeLog.speed(rate, from);
-        Party.pace(rate);
-        SoundState.changeSpeed(client, from - now);
     }
 
     /** Returns when it happens, which is a moment from {@code now}. Both in real time. */

@@ -11,6 +11,6 @@ import org.spongepowered.asm.mixin.Mixin;
 public abstract class ServerLevelMixin {
     @WrapMethod(method = "getNextEntityId")
     private int retake$sameNumberAgain(Operation<Integer> original) {
-        return Luck.entityNumber(original::call);
+        return Luck.entityNumber(false, original::call);
     }
 }

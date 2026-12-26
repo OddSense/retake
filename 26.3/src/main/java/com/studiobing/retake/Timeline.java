@@ -3,12 +3,15 @@ package com.studiobing.retake;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.studiobing.retake.state.Access;
 import com.studiobing.retake.state.ClientState;
+import com.studiobing.retake.state.FirstTicks;
 import com.studiobing.retake.state.Journals;
 import com.studiobing.retake.state.KeepLoaded;
 import com.studiobing.retake.state.ServerState;
 import com.studiobing.retake.state.SoundNotes;
 import com.studiobing.retake.state.SoundState;
+import com.studiobing.retake.state.YourBody;
 import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -20,12 +23,12 @@ import net.minecraft.network.PacketProcessor;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.common.ServerboundPongPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Util;
 import net.minecraft.world.level.ChunkPos;
 import org.jspecify.annotations.Nullable;
 
-import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Queue;
@@ -55,8 +58,6 @@ import java.util.function.Supplier;
  * go through all of this just the same, see {@link Trail}.
  */
 public final class Timeline {
-    /** Stops server ticks. Set and cleared on the render thread, read on the server thread. */
-    public static volatile boolean serverFrozen;
     /** Stops your game's ticks, input, sounds and animations. Render thread only. */
     public static boolean clientFrozen;
 
@@ -101,7 +102,7 @@ public final class Timeline {
     static void requestSave(Minecraft client) {
         // Without this, Save would do nothing if it's pressed while the game happens to make its own one.
         Save now = inProgress();
-        saveNext = now != null && now.initial;
+        saveNext = now != null && (now.initial || now.joined != null);
         requestSave(client, false);
     }
 
@@ -111,19 +112,24 @@ public final class Timeline {
     }
 
     private static boolean canSave(Minecraft client) {
-        return client.getSingleplayerServer() != null && client.level != null && client.player != null && !client.player.isDeadOrDying();
+        // While someone else is the moderator, theirs is the game that counts, and you can be dead for as long as you like.
+        return client.getSingleplayerServer() != null && client.level != null && client.player != null && (!client.player.isDeadOrDying() || !Moderator.you());
     }
 
     /** Returns false if no save can be made right now. */
     static boolean requestSave(Minecraft client, boolean initial) {
+        return request(client, initial ? Saves::createInitial : Saves::create);
+    }
+
+    private static boolean request(Minecraft client, Supplier<Save> make) {
         Save now = inProgress();
         // A quiet save doesn't get in the way. If it hasn't begun yet this one takes its place, and otherwise its turn is next.
         if (!canSave(client) || now != null && !now.quiet) return false;
-        requested.set(initial ? Saves.createInitial() : Saves.create());
+        requested.set(make.get());
         return true;
     }
 
-    /** Save was pressed during Initial Join, so it has to wait its turn. */
+    /** Save was pressed while the game made one by itself, so it has to wait its turn. */
     private static boolean saveNext;
 
     /** The save that's being made right now. */
@@ -134,13 +140,50 @@ public final class Timeline {
         return save != null ? save : recording;
     }
 
-    /** Render thread, end of a tick. */
-    static void tick(Minecraft client) {
-        if (saveNext && inProgress() == null) requestSave(client);
+    /** Whether what's on screen right now is still going to be in a save. */
+    static boolean saving() {
+        return saveNext || requested.get() != null || awaitingClient != null;
     }
 
-    /** Server thread: copies a reopened save's moment at the end of the next tick. Its files and picture are already there. */
-    static void remember(Save save) {
+    /** Render thread, end of a tick. */
+    static void tick(Minecraft client) {
+        if (saveNext && inProgress() == null && !MenuHold.on()) requestSave(client);
+        // The menu you invited them from would be in the picture, and still be open after every rewind to it.
+        boolean inMenu = MenuHold.on() || client.gui.screen() != null && client.gui.screen().isPauseScreen();
+        Party.Guest friend = inMenu ? null : Party.newcomer();
+        if (friend != null && request(client, () -> Saves.createJoined(friend.person.name()))) friend.welcomed = true;
+    }
+
+    /** A reopened save whose world is in its {@link FirstTicks}, and how many of them are left before it's copied. Server thread. */
+    private static volatile @Nullable Save waking;
+    private static int ticksLeft;
+
+    /** Server thread: copies a reopened save's moment after its {@link FirstTicks}. Its files and picture are already there. */
+    static void remember(MinecraftServer server, Save save) {
+        waking = save;
+        ticksLeft = FirstTicks.COUNT;
+        FirstTicks.begin(server, save.sky, save.places);
+    }
+
+    /**
+     * The picture of a reopened save goes away. If its world was too slow to be copied by then, it never is, because by now you
+     * may have moved. Its files are still there. Server thread.
+     */
+    static void uncovered(MinecraftServer server, @Nullable Save save) {
+        if (save == null) return;
+        if (waking == save) {
+            waking = null;
+            FirstTicks.finish(server);
+        }
+        if (save.reopened) requested.compareAndSet(save, null);
+    }
+
+    private static void awake(IntegratedServer server) {
+        Save save = waking;
+        if (save == null || --ticksLeft > 0) return;
+        waking = null;
+        FirstTicks.finish(server);
+        Curtain.release(server);
         if (awaitingClient != null || recording != null) return;
         save.reopened = true;
         requested.set(save);
@@ -148,26 +191,33 @@ public final class Timeline {
 
     /** Server thread, end of a tick. */
     public static void onServerTickEnd(IntegratedServer server) {
-        if (!serverFrozen) {
+        if (!Side.frozen) {
             KeepLoaded.tick(server);
             Party.tick(server);
+            awake(server);
         }
         Save save = requested.get();
         // One at a time: a quiet one may still be on its way to your game.
-        if (save == null || serverFrozen || awaitingClient != null || recording != null) return;
+        if (save == null || Side.frozen || awaitingClient != null || recording != null) return;
         if (save.quiet && !settled(server)) {
             requested.compareAndSet(save, null);
             return;
         }
         long start = System.nanoTime();
-        save.serverNanos = Util.getNanos();
-        save.serverTickDelayNanos = Access.tickStartTimeNanos(server) - save.serverNanos;
-        if (!save.reopened) save.madeAt = LocalDateTime.now();
-        save.server = ServerState.capture(server, save);
-        save.worldNanos = System.nanoTime() - start;
-        Tidy.world(save.server.takeCopies());
+        try {
+            save.copyWorld(server);
+        } catch (RuntimeException | StackOverflowError e) {
+            // Something of another mod's, most likely. The game goes on.
+            Retake.LOG.error("Couldn't copy the world for {}", save, e);
+            requested.compareAndSet(save, null);
+            Minecraft.getInstance().execute(() -> {
+                Trail.failed(save);
+                Saves.failed(save);
+            });
+            return;
+        }
         if (!save.reopened && !save.quiet) {
-            ServerPlayer you = you(server);
+            ServerPlayer you = Side.here.you(server);
             save.openScreen = you == null ? null : OpenScreen.onServer(you);
         }
         Saves.active.add(save);
@@ -187,26 +237,23 @@ public final class Timeline {
         Retake.LOG.info("Save {}: the world stood still for {} ms", save.number, (System.nanoTime() - start) / 1_000_000);
     }
 
-    static @Nullable ServerPlayer you(IntegratedServer server) {
-        return server.getPlayerList().getPlayer(Minecraft.getInstance().getUser().getProfileId());
-    }
-
     /** Server thread: whether you're alive, and in the world you see. It takes your game a moment to follow you through a portal. */
     private static boolean settled(IntegratedServer server) {
-        ServerPlayer you = you(server);
+        ServerPlayer you = Side.here.you(server);
         ClientLevel seen = Minecraft.getInstance().level;
-        return you != null && !you.isDeadOrDying() && !you.isRemoved() && seen != null && you.level().dimension() == seen.dimension();
+        boolean alive = you != null && !you.isDeadOrDying() && !you.isRemoved();
+        return you != null && (alive || !Moderator.you()) && seen != null && you.level().dimension() == seen.dimension();
     }
 
     /** Server thread: a packet from your game, or a friend's, is about to be handled. */
-    public static void onServerApply(PacketListener listener, Packet<?> packet) {
+    static void onServerApply(PacketListener listener, Packet<?> packet) {
         if (Party.isGuest(listener)) {
             Party.onApply(listener, packet);
             return;
         }
         Save save = recording;
         if (save == null) return;
-        if (packet instanceof ServerboundPongPacket pong && isPongMarker(pong)) {
+        if (packet instanceof ServerboundPongPacket pong && Signal.of(pong.getId()) == Signal.SAVED) {
             if (Signal.value(pong.getId()) == save.number) {
                 save.toServerDone = true;
                 recording = null;
@@ -222,24 +269,43 @@ public final class Timeline {
      * @param target asked for only then, because a quiet save can be let go of until the last moment
      * @param key    holds the saved frame for as long as it's down
      * @param stay   whether the saved frame stays until something is pressed
+     * @param remote whether that's up to a friend's keys and not yours
      */
-    private record Wish(Supplier<@Nullable Save> target, KeyMapping key, boolean stay, long since) {
+    private record Wish(Supplier<@Nullable Save> target, KeyMapping key, boolean stay, boolean remote, long since) {
     }
 
     private static @Nullable Wish wish;
     /** The key that holds the saved frame of the last rewind. */
     private static @Nullable KeyMapping holding;
-    /** A save that's being made is finished before the rewind, which takes a frame or two. This is for when something's wrong. */
-    private static final long MAX_WAIT_FOR_SAVE_NANOS = 250_000_000;
+    /**
+     * A save that's being made is finished before the rewind, which takes a frame or two. This is for when something's wrong.
+     * By the game's clock, because in slow motion a tick can take a whole second.
+     */
+    static final long MAX_WAIT_FOR_SAVE_NANOS = 1_000_000_000;
 
     static void requestRewind(Save save, boolean stay) {
-        requestRewind(() -> save, Retake.rewindKey, stay);
+        requestRewind(() -> save, RetakeClient.rewindKey, stay, false);
     }
 
-    static void requestRewind(Supplier<@Nullable Save> target, KeyMapping key, boolean stay) {
-        wish = new Wish(target, key, stay, System.nanoTime());
+    static void requestRewind(Supplier<@Nullable Save> target, KeyMapping key, boolean stay, boolean remote) {
+        wish = new Wish(target, key, stay, remote, Util.getNanos());
     }
 
+    /** You asked for a rewind in a friend's world (see {@link Remote}), and it's on its way. */
+    static void expectRewind(@Nullable KeyMapping key, boolean stay) {
+        holding = key;
+        staying = stay;
+        pressed = null;
+    }
+
+    /** Whether you still want to look at the saved frame. */
+    static boolean looks(Minecraft client) {
+        if (client.gui.screen() != null) Access.catchUp(client, holding());
+        return staying || Access.reallyPressed(holding());
+    }
+
+    /** It's up to a friend how long the saved frame stays. */
+    private static boolean remote;
     /** The saved frame stays on screen until a key or a mouse button is pressed. */
     private static boolean staying;
     /** What was pressed. It still does what it always does, or the first thing you do would go missing. */
@@ -258,11 +324,7 @@ public final class Timeline {
     /** Whether a save is being made that somebody still wants after the rewind. */
     private static boolean savingFirst(Wish wish) {
         Save now = inProgress();
-        return now != null && !now.quiet && System.nanoTime() - wish.since < MAX_WAIT_FOR_SAVE_NANOS;
-    }
-
-    public static boolean isPongMarker(ServerboundPongPacket packet) {
-        return Signal.of(packet.getId()) == Signal.SAVED;
+        return (saveNext || now != null && !now.quiet) && Util.getNanos() - wish.since < MAX_WAIT_FOR_SAVE_NANOS;
     }
 
     /** Render thread, start of every frame. */
@@ -270,7 +332,9 @@ public final class Timeline {
         if (wish != null && !savingFirst(wish)) {
             Save target = wish.target.get();
             holding = wish.key;
-            staying = wish.stay;
+            remote = wish.remote;
+            staying = wish.stay && !remote;
+            boolean stays = wish.stay;
             pressed = null;
             wish = null;
             if (target == null) {
@@ -282,7 +346,7 @@ public final class Timeline {
             } else if (target.stored != null) {
                 // From an earlier session: through the world's files.
                 MenuHold.leave();
-                Curtain.rewind(target, staying);
+                Curtain.rewind(target, stays);
             }
         }
         Save save = awaitingClient;
@@ -298,13 +362,14 @@ public final class Timeline {
                 }
                 before.add(new Save.Pending(Access.entryListener(o), p));
             }
-            if (found) captureClient(client, save, before);
+            // A world that was just opened has a few last things to say about you. They're handled this frame, and the marker holds.
+            if (found && (before.isEmpty() || !save.reopened)) captureClient(client, save, before);
         }
         if (frozenAt != null) whileFrozen(client);
     }
 
     /** True while your game must stop handling messages at our marker (so it can be saved at a frame start). */
-    public static boolean holdAtMarker(Packet<?> packet) {
+    static boolean holdAtMarker(Packet<?> packet) {
         Save save = awaitingClient;
         return save != null && isMarker(packet, save);
     }
@@ -319,6 +384,13 @@ public final class Timeline {
         long start = Util.getMillis();
         save.clientNanos = start * 1_000_000;
         save.realNanos = SlowMotion.real(save.clientNanos);
+        if (save.reopened) {
+            // As late as this, because the world has just told your game a few last things about you.
+            YourBody.settle(client);
+            if (save.stance != null) YourBody.take(client, save.stance);
+        } else if (!save.quiet) {
+            save.stance = YourBody.now(client);
+        }
         if (!save.reopened) save.clock = GameClock.read(client);
         else if (save.clock != null) GameClock.set(client, save.clock);
         save.behind = GameClock.behind();
@@ -338,15 +410,32 @@ public final class Timeline {
 
     private static void captureClient(Minecraft client, Save save, List<Save.Pending> before) {
         long startNanos = System.nanoTime();
-        SoundState sound = copyGame(client, save, before);
+        SoundState sound;
+        try {
+            sound = copyGame(client, save, before);
+        } catch (RuntimeException | StackOverflowError e) {
+            // Something of another mod's, most likely. The game goes on, and the save is whatever gets to the disk.
+            Retake.LOG.error("Couldn't copy your game for {}", save, e);
+            dropCopy(save);
+            Trail.failed(save);
+            awaitingClient = null;
+            recording = null;
+            return;
+        }
         // The world was copied a little earlier, but both go on from the same moment.
         save.serverTickDelayNanos += save.serverNanos - save.clientNanos;
         if (!save.reopened && !save.quiet) {
             save.heldKeys = HeldKeys.now(client);
-            save.openScreen = OpenScreen.onClient(client, save.openScreen);
-            save.sounds = SoundNotes.of(client, sound);
+            try {
+                save.openScreen = SeenScreen.onClient(client, save.openScreen);
+                SoundNotes sounds = SoundNotes.of(client, sound);
+                save.sounds = sounds == null ? null : sounds::toJson;
+                Thumbnails.take(client, save);
+            } catch (RuntimeException | StackOverflowError e) {
+                // Those are only for later, once the world was closed.
+                Retake.LOG.error("Couldn't write everything down for {}", save, e);
+            }
         }
-        if (!save.reopened && !save.quiet) Thumbnails.take(client, save);
         awaitingClient = null;
         ClientPacketListener handler = client.getConnection();
         if (handler != null) handler.send(Signal.SAVED.pong(save.number));
@@ -410,7 +499,7 @@ public final class Timeline {
         IntegratedServer server = client.getSingleplayerServer();
         if (!alive(server) || !save.complete() || client.level == null) return false;
         boolean inScreen = halt(client, save);
-        serverFrozen = true;
+        Side.frozen = true;
         // Let the server finish the tick it may be in the middle of.
         server.submit(() -> { }).join();
         dropUnfinished();
@@ -434,7 +523,7 @@ public final class Timeline {
         Retake.LOG.info("Rewind to {}: world {} ms ({}), screen {} ms ({})", save,
                 SlowMotion.realMillisSince(rewindStart) - SlowMotion.realMillisSince(worldBack), ServerState.TIMING, SlowMotion.realMillisSince(worldBack), ClientState.TIMING);
         // Going back a few seconds doesn't change which save the rewind key goes back to.
-        if (!save.quiet && holding() == Retake.rewindKey) Saves.rewoundTo(save);
+        if (!save.quiet && holding() == RetakeClient.rewindKey) Saves.rewoundTo(save);
         if (!freeze) resume(client);
         return true;
     }
@@ -489,18 +578,25 @@ public final class Timeline {
      * rewind. It would look like one is being made from then on, and no other one ever would be.
      */
     private static void dropUnfinished() {
+        // One that hasn't even begun would be made after the rewind. Those that come by themselves may be.
+        Save next = requested.get();
+        if (next != null && !next.initial && next.joined == null && requested.compareAndSet(next, null) && !next.quiet && !next.reopened) Saves.failed(next);
+        saveNext = false;
         for (Save save : new Save[]{awaitingClient, recording}) {
-            if (save == null) continue;
-            Saves.active.remove(save);
-            save.release();
+            if (save != null) dropCopy(save);
         }
         awaitingClient = null;
         recording = null;
     }
 
+    private static void dropCopy(Save save) {
+        Saves.active.remove(save);
+        save.release();
+    }
+
     /** The key that holds the saved frame. Rewinding from the menu goes by the rewind key too. */
     private static KeyMapping holding() {
-        return holding == null ? Retake.rewindKey : holding;
+        return holding == null ? RetakeClient.rewindKey : holding;
     }
 
     /** A server that crashed or is closing never answers, and waiting for it would hang the game. */
@@ -528,15 +624,20 @@ public final class Timeline {
             quietFrames = Access.terrainReady(client.levelRenderer) ? quietFrames + 1 : 0;
             if (quietFrames <= 1) quietSince = Util.getMillis();
             int calm = crossing ? 4 : 1;
+            long waited = Util.getMillis() - resumeWaitStart;
             boolean ready = showing || resumeWaitFrames++ >= (redraws ? MIN_WAIT_FRAMES : 1) && quietFrames >= QUIET_FRAMES * calm
                     && (!redraws || Util.getMillis() - quietSince >= QUIET_MILLIS * calm) && SoundState.ready()
-                    && Party.everyoneBack(Util.getMillis() - resumeWaitStart);
-            if (ready || Util.getMillis() - resumeWaitStart > (crossing ? MAX_WAIT_CROSSING_MILLIS : MAX_WAIT_MILLIS)) {
+                    || waited > (crossing ? MAX_WAIT_CROSSING_MILLIS : MAX_WAIT_MILLIS);
+            // How long everyone else's game may take isn't up to yours.
+            if (showing || ready && Party.everyoneBack(waited)) {
                 long now = Util.getMillis();
                 // Going on is a matter of the right moment, and the next one is never further away than a frame or two.
                 long clock = save.client.savedMillis + GameClock.wholeSteps(now - save.client.savedMillis);
-                boolean held = Follower.goingBack() ? Follower.waits(client) : !checking && (staying || Access.reallyPressed(holding()));
-                if (!held && clock <= lastFrozenFrame) {
+                boolean held = Follower.goingBack() ? Follower.waits(client)
+                        : !checking && (remote ? Moderator.looking() : staying || Access.reallyPressed(holding()));
+                // While the answer from a friend's world is on its way the picture would stand still, and be in the recording.
+                boolean soon = held && !showing && Follower.answerIsDue() && !looks(client);
+                if (soon || !held && clock <= lastFrozenFrame) {
                     lastFrozenFrame = now;
                     return;
                 }
@@ -583,7 +684,7 @@ public final class Timeline {
         save.frameTimer.resumeOn(client.getDeltaTracker(), shift);
         GameClock.setBehind(save.behind);
         Access.clearKeyPresses();
-        if (pressed != null && client.gui.screen() == null) Access.press(pressed, Retake.keys());
+        if (pressed != null && client.gui.screen() == null) Access.press(pressed, RetakeClient.keys());
         pressed = null;
         staying = false;
         Access.setPaused(client, false);
@@ -604,22 +705,7 @@ public final class Timeline {
 
         IntegratedServer server = client.getSingleplayerServer();
         if (alive(server)) {
-            server.submit(() -> {
-                PacketProcessor toServer = server.packetProcessor();
-                Party.clear(Access.entries(toServer));
-                for (Save.Pending p : save.toServer) if (Party.isHost(p.listener())) Access.add(toServer, p.listener(), p.packet());
-                Access.setTickStartTimeNanos(server, clock * 1_000_000 + save.serverTickDelayNanos);
-                for (ServerPlayer p : server.getPlayerList().getPlayers()) Access.freshKeepAlive(p.connection, Party.isHost(p.connection));
-                Access.shiftStopwatches(server, shift);
-                ServerState.restorePlaces(server, save);
-                Party.goOn(save);
-                save.server.sendMissingChunks(server, onScreen);
-                save.server.introduce(server);
-                ServerState.showUnseen();
-                ServerState.restoreOrder(server, save);
-                serverFrozen = false;
-                Party.chatGoesOn();
-            }).join();
+            server.submit(() -> Side.goOn(server, save, clock * 1_000_000, onScreen)).join();
         }
         clientFrozen = false;
         frozenAt = null;
@@ -637,19 +723,36 @@ public final class Timeline {
         checking = on;
     }
 
+    /**
+     * You're leaving in the middle of a rewind, so the world has to go on without you. It only closes in a tick of its own, and
+     * what it writes down has to be all of the save and not half of it.
+     */
+    static void leave(Minecraft client) {
+        Save save = frozenAt;
+        IntegratedServer server = client.getSingleplayerServer();
+        if (save == null || !Side.frozen || !alive(server)) return;
+        try {
+            server.submit(() -> Side.goOn(server, save, Util.getNanos(), LongSets.EMPTY_SET)).join();
+        } catch (RuntimeException e) {
+            Retake.LOG.error("Couldn't finish the rewind before leaving", e);
+        }
+    }
+
     /** Leaving the world: drop everything. */
     static void reset() {
         RealClock.reset();
         requested.set(null);
-        awaitingClient = null;
-        recording = null;
+        waking = null;
+        dropUnfinished();
         saveNext = false;
         wish = null;
+        holding = null;
+        remote = false;
         staying = false;
         pressed = null;
         frozenAt = null;
         clientFrozen = false;
-        serverFrozen = false;
+        Side.frozen = false;
         showing = false;
         resumeWaitFrames = -1;
         GameClock.setBehind(0);

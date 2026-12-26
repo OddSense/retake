@@ -10,11 +10,11 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.List;
-import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -361,6 +361,18 @@ public final class Copier {
             return t;
         }
 
+        /** Another thread may be changing it at this very moment. Then it's looked at once more. */
+        private static Object[] all(Collection<?> from) {
+            for (int tries = 0; tries < 100; tries++) {
+                try {
+                    return from.toArray();
+                } catch (RuntimeException e) {
+                    Thread.onSpinWait();
+                }
+            }
+            return new Object[0];
+        }
+
         private Node build(Object o) {
             nodes++;
             Class<?> c = o.getClass();
@@ -392,12 +404,7 @@ public final class Copier {
             if (o instanceof Map<?, ?> m && Rules.isPlainContainer(c)) {
                 MapN n = new MapN(o);
                 seen.put(o, n);
-                Object[] entries;
-                try {
-                    entries = m.entrySet().toArray();
-                } catch (RuntimeException e) {
-                    entries = new Object[0];
-                }
+                Object[] entries = all(m.entrySet());
                 n.keys = new Object[entries.length];
                 n.vals = new Object[entries.length];
                 for (int i = 0; i < entries.length; i++) {
@@ -410,12 +417,7 @@ public final class Copier {
             if (o instanceof Collection<?> col && Rules.isPlainContainer(c)) {
                 Coll n = new Coll(o);
                 seen.put(o, n);
-                Object[] src;
-                try {
-                    src = col.toArray();
-                } catch (RuntimeException e) {
-                    src = new Object[0];
-                }
+                Object[] src = all(col);
                 Object[] out = new Object[src.length];
                 for (int i = 0; i < src.length; i++) out[i] = value(src[i]);
                 n.elems = out;

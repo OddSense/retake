@@ -25,19 +25,31 @@ final class Tidy {
 
     /** The world's half of a save, on the thread that made it. */
     static void world(List<Copier.Node> copies) {
-        THREAD.execute(() -> tidy(world, copies));
+        THREAD.execute(() -> {
+            tidy(world, copies);
+            look();
+        });
     }
 
     /** Your game's half. */
     static void game(List<Copier.Node> copies) {
         THREAD.execute(() -> {
             tidy(game, copies);
-            try {
-                Memory.look();
-            } catch (LinkageError e) {
-                // A Java that can't tell. Saves are only given up for time then, and not for memory.
-            }
+            look();
         });
+    }
+
+    /** Nothing was made, but the memory may still be fuller than before. */
+    static void watch() {
+        THREAD.execute(Tidy::look);
+    }
+
+    private static void look() {
+        try {
+            Memory.look();
+        } catch (LinkageError e) {
+            // A Java that can't tell. Saves are only given up for time then, and not for memory.
+        }
     }
 
     /** If this goes wrong the save only takes up more room: whatever was swapped already is the same as what it replaced. */

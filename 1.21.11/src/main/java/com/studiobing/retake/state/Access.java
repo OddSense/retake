@@ -1,579 +1,117 @@
 package com.studiobing.retake.state;
 
-import com.google.common.collect.ImmutableList;
-import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.ints.IntList;
-import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
-import net.minecraft.entity.EntityType;
-import net.minecraft.entity.boss.ServerBossBar;
-import net.minecraft.entity.boss.WitherEntity;
-import net.minecraft.entity.data.DataTracker;
-import net.minecraft.network.packet.s2c.play.SetCameraEntityS2CPacket;
-import net.minecraft.network.packet.s2c.play.WaypointS2CPacket;
-import net.minecraft.server.network.PlayerAssociatedNetworkHandler;
-import net.minecraft.server.network.ServerWaypointHandler;
-import net.minecraft.village.raid.Raid;
-import net.minecraft.world.waypoint.ServerWaypoint;
+import com.studiobing.retake.CinematicCursor;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import it.unimi.dsi.fastutil.objects.Object2FloatMap;
-import net.minecraft.registry.entry.RegistryEntry;
-import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.server.world.ChunkTicket;
-import net.minecraft.server.world.ChunkTicketType;
-import net.minecraft.sound.SoundEvent;
-import net.minecraft.sound.SoundCategory;
-import net.minecraft.client.sound.TickableSoundInstance;
-import net.minecraft.client.sound.Sound;
-import net.minecraft.client.sound.MusicTracker;
-import net.minecraft.client.sound.BiomeEffectSoundPlayer;
-import net.minecraft.client.sound.AbstractSoundInstance;
-import net.minecraft.block.entity.ShulkerBoxBlockEntity;
-import net.minecraft.block.entity.LidOpenable;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.block.BlockState;
+import net.minecraft.block.ChestBlock;
+import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.block.entity.BlockEntityTicker;
 import net.minecraft.block.entity.BlockEntityType;
+import net.minecraft.block.entity.LidOpenable;
+import net.minecraft.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.block.enums.ChestType;
-import net.minecraft.block.ChestBlock;
-import net.minecraft.block.BlockState;
-import net.minecraft.client.network.message.MessageHandler;
-import net.minecraft.screen.ScreenHandlerType;
-import net.minecraft.screen.ScreenHandler;
-import net.minecraft.util.Identifier;
-import net.minecraft.item.ItemGroup;
-import net.minecraft.entity.player.PlayerEntity;
-import net.minecraft.world.RaycastContext;
-import net.minecraft.util.hit.BlockHitResult;
-import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
-import net.minecraft.item.ItemPlacementContext;
-import net.minecraft.item.Item;
-import net.minecraft.item.BlockItem;
-import net.minecraft.client.gui.screen.ChatScreen;
-import net.minecraft.client.gui.screen.ingame.BookScreen;
-import net.minecraft.client.gui.screen.ingame.CreativeInventoryScreen;
-import net.minecraft.registry.Registries;
-import net.minecraft.server.world.ServerEntityManager;
-import net.minecraft.world.chunk.PalettedContainer;
-import net.minecraft.world.chunk.ReadableContainer;
-import net.minecraft.world.entity.EntityTrackingStatus;
-import org.lwjgl.glfw.GLFW;
-import org.lwjgl.system.MemoryStack;
-import net.minecraft.client.gui.screen.Screen;
-import net.minecraft.client.util.InputUtil;
-import net.minecraft.client.util.Window;
-import net.minecraft.client.gui.screen.world.LevelLoadingScreen;
-import net.minecraft.client.render.item.HeldItemRenderer;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.ChunkSectionPos;
-import net.minecraft.world.poi.PointOfInterestStorage;
-import net.minecraft.world.poi.PointOfInterestSet;
-import net.minecraft.world.poi.PointOfInterest;
-import net.minecraft.world.PersistentStateType;
-import net.minecraft.block.RedstoneTorchBlock;
-import com.studiobing.retake.CinematicCursor;
-import com.studiobing.retake.copy.Copier;
-import io.netty.channel.Channel;
-import it.unimi.dsi.fastutil.longs.LongSet;
-import net.minecraft.world.chunk.ChunkStatus;
-import net.minecraft.world.tick.ChunkTickScheduler;
-import net.minecraft.world.storage.EntityChunkDataAccess;
-import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.Mouse;
 import net.minecraft.client.gui.hud.ClientBossBar;
+import net.minecraft.client.gui.hud.DebugHud;
 import net.minecraft.client.gui.hud.InGameHud;
+import net.minecraft.client.gui.screen.ChatScreen;
+import net.minecraft.client.gui.screen.ingame.AbstractSignEditScreen;
+import net.minecraft.client.gui.screen.ingame.BookEditScreen;
+import net.minecraft.client.gui.screen.ingame.BookScreen;
+import net.minecraft.client.gui.screen.ingame.BookSigningScreen;
+import net.minecraft.client.gui.screen.ingame.CreativeInventoryScreen;
+import net.minecraft.client.gui.screen.world.LevelLoadingScreen;
+import net.minecraft.client.network.ClientPlayNetworkHandler;
+import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.client.network.message.MessageHandler;
+import net.minecraft.client.option.GameOptions;
 import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.option.StickyKeyBinding;
+import net.minecraft.client.render.ChunkRenderingDataPreparer;
 import net.minecraft.client.render.GameRenderer;
 import net.minecraft.client.render.LightmapTextureManager;
 import net.minecraft.client.render.RenderTickCounter;
 import net.minecraft.client.render.WorldRenderer;
 import net.minecraft.client.render.chunk.ChunkBuilder;
+import net.minecraft.client.render.fog.FogRenderer;
+import net.minecraft.client.sound.AbstractSoundInstance;
+import net.minecraft.client.sound.BiomeEffectSoundPlayer;
 import net.minecraft.client.sound.Channel.SourceManager;
+import net.minecraft.client.sound.MusicTracker;
+import net.minecraft.client.sound.Sound;
 import net.minecraft.client.sound.SoundExecutor;
 import net.minecraft.client.sound.SoundInstance;
 import net.minecraft.client.sound.SoundManager;
 import net.minecraft.client.sound.SoundSystem;
 import net.minecraft.client.sound.Source;
+import net.minecraft.client.sound.TickableSoundInstance;
 import net.minecraft.client.texture.SpriteAtlasTexture;
 import net.minecraft.client.texture.SpriteContents;
 import net.minecraft.client.texture.TextureManager;
 import net.minecraft.client.toast.ToastManager;
-import net.minecraft.client.network.ClientPlayNetworkHandler;
+import net.minecraft.client.util.InputUtil;
+import net.minecraft.client.util.Window;
 import net.minecraft.client.world.ClientChunkManager;
 import net.minecraft.client.world.ClientWorld;
-import net.minecraft.entity.Entity;
-import net.minecraft.network.ClientConnection;
-import net.minecraft.network.PacketApplyBatcher;
-import net.minecraft.network.listener.PacketListener;
-import net.minecraft.network.packet.Packet;
+import net.minecraft.item.ItemGroup;
+import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
+import net.minecraft.registry.Registries;
+import net.minecraft.registry.entry.RegistryEntry;
 import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.PlayerManager;
-import net.minecraft.server.network.ChunkFilter;
-import net.minecraft.server.network.ServerCommonNetworkHandler;
-import net.minecraft.server.network.ServerPlayNetworkHandler;
-import net.minecraft.server.network.ServerPlayerEntity;
-import net.minecraft.server.world.ChunkHolder;
-import net.minecraft.server.world.ServerChunkLoadingManager;
-import net.minecraft.server.world.ServerWorld;
+import net.minecraft.sound.SoundCategory;
+import net.minecraft.sound.SoundEvent;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.Util;
 import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
-import net.minecraft.world.PersistentState;
-import net.minecraft.world.World;
+import net.minecraft.util.math.ChunkSectionPos;
 import net.minecraft.world.chunk.WorldChunk;
-import net.minecraft.world.tick.WorldTickScheduler;
-import net.minecraft.world.timer.stopwatch.Stopwatch;
-import net.minecraft.world.timer.stopwatch.StopwatchPersistentState;
-
 import org.jspecify.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
+import org.lwjgl.system.MemoryStack;
 
 import java.nio.FloatBuffer;
-import java.util.HashSet;
-import java.util.UUID;
-import java.util.function.Predicate;
 import java.util.ArrayList;
-import java.util.Collection;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.Queue;
 import java.util.Set;
 import java.util.WeakHashMap;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * Small doors into private game fields, opened by the access widener ({@code retake.accesswidener}). Kept in one place
- * so the rest of the code reads like plain logic.
+ * so the rest of the code reads like plain logic. What a server has too is in {@link WorldAccess}.
  */
-public final class Access {
+public final class Access extends WorldAccess {
+    /** The same for the world you see. */
+    public static Set<Object> seenSkips(ClientWorld cw) {
+        Set<Object> skip = worldSkips(cw);
+        skip.add(cw.entityList);
+        skip.add(cw.entityManager);
+        skip.add(cw.players);
+        skip.add(cw.enderDragonParts);
+        skip.add(cw.colorCache);
+        skip.remove(null);
+        return skip;
+    }
+
+
     // ================================================================ server
 
     public static int serverTicks(MinecraftServer server) {
         return server.ticks;
     }
 
-    public static void setServerTicks(MinecraftServer server, int ticks) {
-        server.ticks = ticks;
-    }
-
-    public static int ticksUntilAutosave(MinecraftServer server) {
-        return server.ticksUntilAutosave;
-    }
-
-    public static void setTicksUntilAutosave(MinecraftServer server, int ticks) {
-        server.ticksUntilAutosave = ticks;
-    }
-
-    public static long tickStartTimeNanos(MinecraftServer server) {
-        return server.tickStartTimeNanos;
-    }
-
-    public static void setTickStartTimeNanos(MinecraftServer server, long nanos) {
-        server.tickStartTimeNanos = nanos;
-    }
-
-    /** The number the next new entity gets. Shared by your game and the world, so it's saved once. */
-    public static int nextEntityId() {
-        return Entity.CURRENT_ID.get();
-    }
-
-    public static void setNextEntityId(int id) {
-        Entity.CURRENT_ID.set(id);
-    }
-
-    public static Collection<ChunkHolder> chunkHolders(ServerChunkLoadingManager manager) {
-        return new ArrayList<>(manager.currentChunkHolders.values());
-    }
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    public static Map<Integer, Object> trackers(ServerChunkLoadingManager manager) {
-        return (Map) manager.entityTrackers;
-    }
-
-    /** Parts of a world that are bookkeeping for the live game (which entities are loaded, who is listening). */
-    public static Set<Object> worldSkips(World world) {
-        Set<Object> skip = Collections.newSetFromMap(new IdentityHashMap<>());
-        skip.add(world.blockEntityTickers);
-        skip.add(world.pendingBlockEntityTickers);
-        if (world instanceof ServerWorld sw) {
-            skip.add(sw.players);
-            skip.add(sw.entityList);
-            skip.add(sw.entityManager);
-            skip.add(sw.loadedMobs);
-            skip.add(sw.enderDragonParts);
-            skip.add(sw.subscriptionTracker);
-            skip.add(sw.waypointHandler);
-            skip.add(sw.gameEventDispatchManager);
-            skip.add(sw.structureLocator);
-        } else if (world instanceof ClientWorld cw) {
-            skip.add(cw.entityList);
-            skip.add(cw.entityManager);
-            skip.add(cw.players);
-            skip.add(cw.enderDragonParts);
-            skip.add(cw.colorCache);
-        }
-        skip.remove(null);
-        return skip;
-    }
-
     public static Set<Object> networkSkips(ClientPlayNetworkHandler handler) {
         return Collections.newSetFromMap(new IdentityHashMap<>());
     }
 
-    public static List<PersistentState> persistentStates(ServerWorld world) {
-        List<PersistentState> out = new ArrayList<>();
-        for (Optional<PersistentState> o : world.getPersistentStateManager().loadedStates.values()) o.ifPresent(out::add);
-        return out;
-    }
-
-    /**
-     * Waits (pumping the server's own work queue) until the entities of every listed chunk have been read. Also waits
-     * a moment for the chunks to be in use again. Entities put into one that isn't yet would show up on screen a bit later.
-     */
-    public static void waitForEntities(ServerWorld world, LongSet chunks) {
-        long start = System.nanoTime();
-        long deadline = start + 5_000_000_000L;
-        long inUseDeadline = start + 100_000_000L;
-        while (System.nanoTime() < deadline) {
-            while (world.getServer().runTask()) { }
-            world.entityManager.loadChunks();
-            boolean all = true;
-            for (long key : chunks) {
-                if (!world.entityManager.isLoaded(key) || System.nanoTime() < inUseDeadline
-                        && world.entityManager.trackingStatuses.get(key) == EntityTrackingStatus.HIDDEN) {
-                    all = false;
-                    break;
-                }
-            }
-            if (all) return;
-            try {
-                Thread.sleep(1);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-        }
-    }
-
-    /**
-     * Going back a long way, chunks around you have to come to life again. The game does that over the next ticks, and
-     * their mobs would miss those turns. Waits a moment for it instead.
-     */
-    public static void waitForTicking(ServerWorld world, LongSet chunks) {
-        long deadline = System.nanoTime() + 150_000_000L;
-        while (System.nanoTime() < deadline) {
-            boolean all = true;
-            for (long key : chunks) {
-                if (!world.entityManager.shouldTick(new ChunkPos(key))) {
-                    all = false;
-                    break;
-                }
-            }
-            if (all) return;
-            if (world.getServer().runTask()) continue;
-            try {
-                Thread.sleep(1);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
-        }
-    }
-
-    public static boolean isManagerOf(ServerEntityManager<?> manager, World world) {
-        return world instanceof ServerWorld sw && sw.entityManager == manager;
-    }
-
-    public static List<Entity> allEntities(ServerWorld world) {
-        return Residents.all(world.entityManager);
-    }
-
-    /** Whether the entity's chunk is in use, rather than about to be unloaded. */
-    public static boolean isInUse(ServerWorld world, Entity e) {
-        return world.entityManager.index.get(e.getId()) == e;
-    }
-
-    public static boolean isInWorld(ServerWorld world, Entity e) {
-        return !e.isRemoved() && world.getEntity(e.getUuid()) == e;
-    }
-
-    /** Replaces an entity's tracker with a new one that no player has been shown yet. */
-    public static @Nullable Object freshTracker(ServerWorld world, Entity e) {
-        world.getChunkManager().unloadEntity(e);
-        world.getChunkManager().loadEntity(e);
-        ServerChunkLoadingManager.EntityTracker tracker = world.getChunkManager().chunkLoadingManager.entityTrackers.get(e.getId());
-        if (tracker != null) for (ServerPlayerEntity p : world.getPlayers()) tracker.stopTracking(p);
-        return tracker;
-    }
-
-    public static void showTo(Object tracker, List<ServerPlayerEntity> players) {
-        ((ServerChunkLoadingManager.EntityTracker) tracker).updateTrackedStatus(players);
-    }
-
-    public static void updateSection(Entity e) {
-        e.changeListener.updateEntityPosition();
-    }
-
-    public static void addEntity(ServerWorld world, Entity e) {
-        if (e.isRemoved()) e.unsetRemoved();
-        world.tryLoadEntity(e);
-    }
-
-    /** Puts {@code then} in the place of {@code now}, who is the same player after a respawn. Neither is in a world. */
-    public static void replacePlayer(MinecraftServer server, ServerPlayerEntity now, ServerPlayerEntity then) {
-        PlayerManager manager = server.getPlayerManager();
-        manager.players.set(manager.players.indexOf(now), then);
-        manager.playerMap.put(then.getUuid(), then);
-        // Leaving and coming back makes new ones of these too.
-        manager.statisticsMap.put(then.getUuid(), then.getStatHandler());
-        manager.advancementTrackers.put(then.getUuid(), then.getAdvancementTracker());
-        then.getAdvancementTracker().setOwner(then);
-        then.setClientOptions(now.getClientOptions());
-        then.setSession(now.getSession());
-        then.networkHandler = now.networkHandler;
-        then.networkHandler.player = then;
-    }
-
-    // ---- friends in the world
-
-    /** The chunks this player's game has, out of the ones it's supposed to. */
-    static LongSet chunksSent(ServerPlayerEntity player) {
-        LongSet sent = new LongOpenHashSet();
-        ServerChunkLoadingManager manager = player.getEntityWorld().getChunkManager().chunkLoadingManager;
-        player.getChunkFilter().forEach(pos -> {
-            long key = pos.toLong();
-            if (!player.networkHandler.chunkDataSender.isInNextBatch(key) && manager.getPostProcessedChunk(key) != null) sent.add(key);
-        });
-        return sent;
-    }
-
-    /** Has the chunks around a player sent to them, all over again. Returns the ones that aren't yet. */
-    static LongSet askForChunks(ServerPlayerEntity player) {
-        LongSet waiting = player.networkHandler.chunkDataSender.chunks;
-        waiting.clear();
-        player.setChunkFilter(ChunkFilter.IGNORE_ALL);
-        player.getEntityWorld().getChunkManager().chunkLoadingManager.sendWatchPackets(player);
-        return waiting;
-    }
-
-    /** Everything a player's game shows, by number. */
-    static IntList shownTo(ServerPlayerEntity player) {
-        IntList numbers = new IntArrayList();
-        for (ServerChunkLoadingManager.EntityTracker tracker : player.getEntityWorld().getChunkManager().chunkLoadingManager.entityTrackers.values()) {
-            if (tracker.listeners.contains(player.networkHandler)) numbers.add(tracker.entity.getId());
-        }
-        return numbers;
-    }
-
-    static void forgetListeners(Object tracker, Predicate<Object> which) {
-        ServerChunkLoadingManager.EntityTracker t = (ServerChunkLoadingManager.EntityTracker) tracker;
-        for (PlayerAssociatedNetworkHandler listener : List.copyOf(t.listeners)) {
-            if (!which.test(listener)) continue;
-            t.listeners.remove(listener);
-            t.entry.stopTracking(listener.getPlayer());
-        }
-    }
-
-    /** Takes a player off the list of everything that tells their game about itself. */
-    public static void lookAway(ServerPlayerEntity player) {
-        for (ServerWorld world : player.getEntityWorld().getServer().getWorlds()) {
-            for (Object tracker : trackers(world.getChunkManager().chunkLoadingManager).values()) forgetListeners(tracker, listener -> listener == player.networkHandler);
-        }
-    }
-
-    /** Shows a player everything around them, and whose eyes they look through. */
-    public static void lookAround(ServerPlayerEntity player) {
-        ServerWorld world = player.getEntityWorld();
-        for (ServerChunkLoadingManager.EntityTracker tracker : world.getChunkManager().chunkLoadingManager.entityTrackers.values()) {
-            tracker.updateTrackedStatus(player);
-        }
-        player.networkHandler.sendPacket(new SetCameraEntityS2CPacket(player.getCameraEntity()));
-    }
-
-    /** A new tracker for a player, that nobody has been shown yet. */
-    static @Nullable Object freshPlayerTracker(ServerWorld world, ServerPlayerEntity player) {
-        ServerChunkLoadingManager manager = world.getChunkManager().chunkLoadingManager;
-        ServerChunkLoadingManager.EntityTracker old = manager.entityTrackers.get(player.getId());
-        if (old != null) old.stopTracking();
-        EntityType<?> type = player.getType();
-        ServerChunkLoadingManager.EntityTracker tracker = manager.new EntityTracker(player, type.getMaxTrackDistance() * 16,
-                type.getTrackTickInterval(), type.alwaysUpdateVelocity());
-        manager.entityTrackers.put(player.getId(), tracker);
-        return tracker;
-    }
-
-    /** Writes down what a player who's gone had, so they get it when they come back. */
-    static void sendHome(MinecraftServer server, ServerPlayerEntity player) {
-        // What they rode and threw is still in the world, and mustn't come back with them a second time.
-        player.vehicle = null;
-        player.passengerList = ImmutableList.of();
-        player.getEnderPearls().clear();
-        server.getPlayerManager().savePlayerData(player);
-        player.getStatHandler().save();
-        player.getAdvancementTracker().save();
-        // Or a mob that was after them would be again.
-        player.removalReason = Entity.RemovalReason.UNLOADED_WITH_PLAYER;
-    }
-
-    /** Players who left sit on nothing, and nobody sits on something that isn't there. */
-    static void fixRiding(MinecraftServer server) {
-        for (ServerWorld world : server.getWorlds()) {
-            for (Entity e : allEntities(world)) {
-                if (e.passengerList.stream().noneMatch(p -> p instanceof ServerPlayerEntity && (p.isRemoved() || p.vehicle != e))) continue;
-                e.passengerList = e.passengerList.stream().filter(p -> !(p instanceof ServerPlayerEntity) || !p.isRemoved() && p.vehicle == e)
-                        .collect(ImmutableList.toImmutableList());
-            }
-        }
-        for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
-            if (player.vehicle != null && (player.vehicle.isRemoved() || !player.vehicle.passengerList.contains(player))) player.vehicle = null;
-        }
-    }
-
-    /** The bars at the top of the screen, whoever sees them. */
-    static List<ServerBossBar> bossBars(MinecraftServer server) {
-        List<ServerBossBar> bars = new ArrayList<>(server.getBossBarManager().getAll());
-        for (ServerWorld world : server.getWorlds()) {
-            if (world.getEnderDragonFight() != null) bars.add(world.getEnderDragonFight().bossBar);
-            for (Raid raid : world.getRaidManager().raids.values()) bars.add(raid.bar);
-            for (ServerChunkLoadingManager.EntityTracker tracker : world.getChunkManager().chunkLoadingManager.entityTrackers.values()) {
-                if (tracker.entity instanceof WitherEntity wither) bars.add(wither.bossBar);
-            }
-        }
-        return bars;
-    }
-
-    /** Who's on a player's locator bar right now. */
-    static List<UUID> onLocatorBar(ServerPlayerEntity player) {
-        List<UUID> all = new ArrayList<>();
-        for (ServerWaypoint waypoint : player.getEntityWorld().waypointHandler.trackers.row(player).keySet()) {
-            if (waypoint instanceof Entity e) all.add(e.getUuid());
-        }
-        return all;
-    }
-
-    /**
-     * Puts everyone on everyone's locator bar again. A game that hears someone on it moved who it doesn't know closes the
-     * world, and that's what happened after a rewind to before a friend came in.
-     */
-    static void startLocatorBarOver(MinecraftServer server, Set<UUID> known) {
-        boolean anyone = false;
-        for (ServerWorld world : server.getWorlds()) anyone |= !world.waypointHandler.trackers.isEmpty();
-        if (!anyone && known.size() < 2 && server.getPlayerManager().getPlayerList().size() < 2) return;
-        for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) startLocatorBarOver(player, known);
-    }
-
-    static void startLocatorBarOver(ServerPlayerEntity player, Set<UUID> known) {
-        Set<UUID> all = new HashSet<>(known);
-        all.addAll(onLocatorBar(player));
-        for (UUID id : all) player.networkHandler.sendPacket(WaypointS2CPacket.untrack(id));
-        ServerWaypointHandler handler = player.getEntityWorld().waypointHandler;
-        handler.trackers.row(player).clear();
-        if (handler.players.contains(player)) handler.updatePlayerPos(player);
-    }
-
-    static void sendScoreboard(ServerPlayerEntity player) {
-        PlayerManager manager = player.getEntityWorld().getServer().getPlayerManager();
-        manager.sendScoreboard(player.getEntityWorld().getServer().getScoreboard(), player);
-    }
-
-    /** Everything a player's own game is told about them, whether it changed or not. */
-    static List<DataTracker.SerializedEntry<?>> allData(ServerPlayerEntity player) {
-        List<DataTracker.SerializedEntry<?>> all = new ArrayList<>();
-        for (DataTracker.Entry<?> entry : player.getDataTracker().entries) all.add(entry.toSerialized());
-        return all;
-    }
-
-    /** @param respawned their game is making a new player, and says so when it's done */
-    static void setAlive(ServerPlayNetworkHandler handler, boolean respawned, boolean dead) {
-        if (respawned) handler.markRespawned();
-        handler.dead = dead;
-    }
-
-    public static void forgetTickSchedule(WorldTickScheduler<?> scheduler, ChunkPos pos) {
-        scheduler.nextTriggerTickByChunkPos.remove(pos.toLong());
-    }
-
-    public static Object chunkFilter(ServerPlayerEntity player) {
-        return player.getChunkFilter();
-    }
-
-    public static void setChunkFilter(ServerPlayerEntity player, Object filter) {
-        player.setChunkFilter((ChunkFilter) filter);
-    }
-
-    public static Copier.Node copySender(ServerPlayNetworkHandler handler) {
-        return new Copier.Capture().root(handler.chunkDataSender);
-    }
-
-    /** Forgets the block changes a chunk was about to send, so nothing from before the rewind reaches your game. */
-    public static void clearBlockUpdates(ServerWorld world, long key) {
-        ChunkHolder holder = world.getChunkManager().chunkLoadingManager.currentChunkHolders.get(key);
-        if (holder == null) return;
-        holder.pendingBlockUpdates = false;
-        java.util.Arrays.fill(holder.blockUpdatesBySection, null);
-    }
-
-    public static ClientConnection connection(ServerCommonNetworkHandler handler) {
-        return handler.connection;
-    }
-
-    public static void flush(ServerCommonNetworkHandler handler) {
-        handler.connection.flush();
-    }
-
-    /** The player won't be timed out for the time the game was frozen. A friend's answer may still be on its way. */
-    public static void freshKeepAlive(ServerCommonNetworkHandler handler, boolean yours) {
-        handler.lastKeepAliveTime = Util.getMeasuringTimeMs();
-        if (yours) handler.waitingForKeepAlive = false;
-    }
-
-    /** Remembers which sign of life this connection is waiting for. One it isn't waiting for would close it. */
-    public static Runnable keepAlive(ServerCommonNetworkHandler handler) {
-        boolean waiting = handler.waitingForKeepAlive;
-        long id = handler.keepAliveId, since = handler.lastKeepAliveTime;
-        return () -> {
-            handler.waitingForKeepAlive = waiting;
-            handler.keepAliveId = id;
-            handler.lastKeepAliveTime = since;
-        };
-    }
-
-    // ================================================================ both
-
-    public static void updateTicker(WorldChunk chunk, BlockEntity be) {
-        chunk.updateTicker(be);
-    }
-
-    public static void removeTicker(WorldChunk chunk, BlockPos pos) {
-        chunk.removeBlockEntityTicker(pos);
-    }
-
-    public static Queue<?> entries(PacketApplyBatcher batcher) {
-        return batcher.entries;
-    }
-
-    public static Packet<?> entryPacket(Object entry) {
-        return ((PacketApplyBatcher.Entry<?>) entry).packet();
-    }
-
-    public static PacketListener entryListener(Object entry) {
-        return ((PacketApplyBatcher.Entry<?>) entry).listener();
-    }
-
-    @SuppressWarnings({"unchecked", "rawtypes"})
-    public static void add(PacketApplyBatcher batcher, PacketListener listener, Packet<?> packet) {
-        ((Queue) batcher.entries).add(new PacketApplyBatcher.Entry(listener, packet));
-    }
-
-    /** Waits until everything already handed to this connection's network thread has gone through it. */
-    public static void barrier(ClientConnection connection) {
-        Channel channel = connection.channel;
-        if (channel == null || !channel.isOpen()) return;
-        try {
-            channel.eventLoop().submit(() -> { }).get();
-        } catch (Exception ignored) {
-        }
-    }
 
     // ================================================================ your game
 
@@ -618,10 +156,20 @@ public final class Access {
         return key.pressed;
     }
 
-    /** Keys pressed while a screen was open aren't counted as held. This catches one up with the keyboard. */
+    private static final Set<InputUtil.Key> BUTTONS = new HashSet<>();
+
+    /** The game only says for some of the mouse's buttons whether they're down. */
+    public static void button(InputUtil.Key button, boolean down) {
+        if (down) BUTTONS.add(button);
+        else BUTTONS.remove(button);
+    }
+
+    /** Keys pressed while a screen was open aren't counted as held. This catches one up with the keyboard and the mouse. */
     public static void catchUp(MinecraftClient client, KeyBinding key) {
         if (key.boundKey.getCategory() == InputUtil.Type.KEYSYM) {
             key.pressed = InputUtil.isKeyPressed(client.getWindow(), key.boundKey.getCode());
+        } else if (key.boundKey.getCategory() == InputUtil.Type.MOUSE) {
+            key.pressed = BUTTONS.contains(key.boundKey);
         }
     }
 
@@ -662,39 +210,55 @@ public final class Access {
         player.lastPitchClient = pitch;
     }
 
-    /** Whether the block can go there. Nothing is placed. */
-    public static boolean fits(BlockItem block, ItemPlacementContext spot) {
-        if (!spot.canPlace()) return false;
-        ItemPlacementContext last = block.getPlacementContext(spot);
-        return last != null && block.getPlacementState(last) != null;
-    }
-
-    /** Where a lily pad would go. */
-    public static BlockHitResult onWater(World world, PlayerEntity player) {
-        BlockHitResult water = Item.raycast(world, player, RaycastContext.FluidHandling.SOURCE_ONLY);
-        return water.withBlockPos(water.getBlockPos().up());
-    }
-
     // ---- screens and the cursor
 
-    /** Everything a screen shows, listed three ways. */
-    @SuppressWarnings("unchecked")
-    private static List<Object>[] widgetLists(Screen screen) {
-        return new List[]{screen.drawables, screen.children, screen.selectables};
+    public static ItemGroup openTab() {
+        return CreativeInventoryScreen.selectedTab;
     }
 
-    public static List<List<Object>> widgets(Screen screen) {
-        List<List<Object>> out = new ArrayList<>();
-        for (List<Object> list : widgetLists(screen)) out.add(List.copyOf(list));
-        return out;
+    public static void setOpenTab(ItemGroup tab) {
+        CreativeInventoryScreen.selectedTab = tab;
     }
 
-    public static void setWidgets(Screen screen, List<List<Object>> widgets) {
-        List<Object>[] lists = widgetLists(screen);
-        for (int i = 0; i < lists.length; i++) {
-            lists[i].clear();
-            lists[i].addAll(widgets.get(i));
+    public static List<String> signLines(AbstractSignEditScreen sign) {
+        return List.of(sign.messages);
+    }
+
+    public static int signRow(AbstractSignEditScreen sign) {
+        return sign.currentRow;
+    }
+
+    public static boolean signFront(AbstractSignEditScreen sign) {
+        return sign.front;
+    }
+
+    public static void writeSign(AbstractSignEditScreen sign, List<String> lines, int row) {
+        for (int i = 0; i < Math.min(lines.size(), sign.messages.length); i++) {
+            sign.currentRow = i;
+            sign.setCurrentRowMessage(lines.get(i));
         }
+        sign.currentRow = row & 3;
+        sign.selectionManager.putCursorAtEnd();
+    }
+
+    public static List<String> bookPages(BookEditScreen book) {
+        return List.copyOf(book.pages);
+    }
+
+    public static List<String> bookPages(BookSigningScreen book) {
+        return List.copyOf(book.pages);
+    }
+
+    public static int openPage(BookEditScreen book) {
+        return book.currentPage;
+    }
+
+    public static void writeBook(BookEditScreen book, List<String> pages, int page) {
+        book.pages.clear();
+        book.pages.addAll(pages);
+        book.currentPage = Math.clamp(page, 0, pages.size() - 1);
+        book.updatePage();
+        book.updatePreviousPageButtonVisibility();
     }
 
     public static @Nullable String creativeTab() {
@@ -729,11 +293,6 @@ public final class Access {
 
     public static String chatText(ChatScreen screen) {
         return screen.chatField.getText();
-    }
-
-    /** Null for a horse's, which has no type of its own. */
-    public static @Nullable ScreenHandlerType<?> containerType(ScreenHandler handler) {
-        return handler.type;
     }
 
     /** Opens a chest's lid all the way at once, and its other half's. */
@@ -856,23 +415,22 @@ public final class Access {
         return screen.chunkLoadProgress.getLoadProgress();
     }
 
-    /** After joining, the hand comes up, the held item's name shows and the view rises to eye height. Skips all of that. */
-    public static void settle(MinecraftClient client) {
-        HeldItemRenderer hands = client.getEntityRenderDispatcher().getHeldItemRenderer();
-        hands.mainHand = client.player.getMainHandStack();
-        hands.offHand = client.player.getOffHandStack();
-        float raised = client.player.isRiding() ? 0 : 1;
-        hands.equipProgressMainHand = hands.lastEquipProgressMainHand = raised;
-        hands.equipProgressOffHand = hands.lastEquipProgressOffHand = raised;
-        client.inGameHud.currentStack = client.player.getInventory().getSelectedStack();
-        client.inGameHud.heldItemTooltipFade = 0;
-        for (int i = 0; i < 40; i++) client.gameRenderer.getCamera().updateEyeHeight();
+    /** Everything that makes the distance hazy. Only the one for the open air remembers something, which is how much it rains. */
+    public static List<?> haze() {
+        return FogRenderer.FOG_MODIFIERS;
     }
 
     /** Counts a key or a mouse button as just pressed, except for the ones in {@code not}. */
     public static void press(InputUtil.Key button, KeyBinding[] not) {
         for (KeyBinding key : KeyBinding.KEYS_BY_ID.values()) {
             if (key.boundKey.equals(button) && !List.of(not).contains(key)) key.timesPressed++;
+        }
+    }
+
+    /** What else is on the same key wasn't pressed, except for the ones in {@code not}. */
+    public static void forgetOthers(KeyBinding pressed, KeyBinding[] not) {
+        for (KeyBinding key : KeyBinding.KEYS_BY_ID.values()) {
+            if (key.boundKey.equals(pressed.boundKey) && !List.of(not).contains(key)) key.timesPressed = 0;
         }
     }
 
@@ -896,201 +454,6 @@ public final class Access {
         return out;
     }
 
-    // ---- things the world keeps in odd places
-
-    public static Object worldOf(PointOfInterestStorage storage) {
-        return storage.world;
-    }
-
-    /** Beds and workstations of one chunk that are in use, with the number of spots left. */
-    public static void placesTaken(PointOfInterestStorage storage, ChunkPos chunk, ServerWorld world, Map<BlockPos, Integer> out) {
-        for (int y = world.getBottomSectionCoord(); y <= world.getTopSectionCoord(); y++) {
-            Optional<PointOfInterestSet> set = storage.loadedElements.get(ChunkSectionPos.asLong(chunk.x, y, chunk.z));
-            if (set != null && set.isPresent()) placesTaken(set.get(), out);
-        }
-    }
-
-    private static void placesTaken(PointOfInterestSet set, Map<BlockPos, Integer> out) {
-        for (PointOfInterest place : set.pointsOfInterestByPos.values()) {
-            if (place.isOccupied()) out.put(place.getPos(), place.freeTickets);
-        }
-    }
-
-    /** All of them that are loaded. Fills {@code known} with the chunks it looked at. */
-    public static void allPlacesTaken(ServerWorld world, LongSet known, Map<BlockPos, Integer> out) {
-        PointOfInterestStorage storage = world.getPointOfInterestStorage();
-        known.addAll(storage.loadedChunks);
-        for (Optional<PointOfInterestSet> set : storage.loadedElements.values()) set.ifPresent(s -> placesTaken(s, out));
-    }
-
-    public static void restorePlaces(ServerWorld world, LongSet known, Map<BlockPos, Integer> taken) {
-        for (var entry : world.getPointOfInterestStorage().loadedElements.long2ObjectEntrySet()) {
-            Optional<PointOfInterestSet> set = entry.getValue();
-            long key = entry.getLongKey();
-            if (set.isEmpty() || !known.contains(ChunkPos.toLong(ChunkSectionPos.unpackX(key), ChunkSectionPos.unpackZ(key)))) continue;
-            for (PointOfInterest place : List.copyOf(set.get().pointsOfInterestByPos.values())) {
-                int want = taken.getOrDefault(place.getPos(), place.getType().value().ticketCount());
-                if (place.freeTickets == want) continue;
-                place.freeTickets = want;
-                place.updateListener.run();
-            }
-        }
-    }
-
-    public static List<RedstoneTorchBlock.BurnoutEntry> burnouts(ServerWorld world) {
-        List<RedstoneTorchBlock.BurnoutEntry> now = RedstoneTorchBlock.BURNOUT_MAP.get(world);
-        return now == null ? List.of() : List.copyOf(now);
-    }
-
-    public static void setBurnouts(ServerWorld world, List<RedstoneTorchBlock.BurnoutEntry> burnouts) {
-        RedstoneTorchBlock.BURNOUT_MAP.put(world, new ArrayList<>(burnouts));
-    }
-
-    public static Map<PersistentStateType<?>, Optional<PersistentState>> states(ServerWorld world) {
-        return world.getPersistentStateManager().loadedStates;
-    }
-
-    /** Stopwatches count real time. This keeps them from counting the last {@code ms} of it. Server thread. */
-    public static void shiftStopwatches(MinecraftServer server, long ms) {
-        server.getStopwatchPersistentState().stopwatches.replaceAll((id, s) -> new Stopwatch(s.creationTime() + ms, s.accumulatedElapsedTime()));
-    }
-
-    /** Has every stopwatch count from now, on top of what it had when the world's files were read. Server thread. */
-    public static void startStopwatches(MinecraftServer server) {
-        long now = StopwatchPersistentState.getTimeMs();
-        server.getStopwatchPersistentState().stopwatches.replaceAll((id, s) -> new Stopwatch(now, s.accumulatedElapsedTime()));
-    }
-
-    /** The random numbers behind ids the game makes up on its own. */
-    public static Object idRandom() {
-        return MathHelper.RANDOM;
-    }
-
-    /** The list of all advancements, which every player's progress points at. It's big and never changes. */
-    public static Set<Object> playerSkips(ServerPlayerEntity player) {
-        Set<Object> skip = Collections.newSetFromMap(new IdentityHashMap<>());
-        skip.add(player.getAdvancementTracker().advancementManager);
-        return skip;
-    }
-
-    /**
-     * Once an advancement is earned, the game stops watching for it. After its progress is put back it has to watch
-     * again, or it could never be earned a second time.
-     */
-    public static void watchAdvancements(MinecraftServer server, ServerPlayerEntity player) {
-        player.getAdvancementTracker().clearCriteria();
-        player.getAdvancementTracker().beginTrackingAllAdvancements(server.getAdvancementLoader());
-    }
-
-    // ---- keeping chunks loaded
-
-    /** Every chunk that's loaded because a player is near, and how strongly. */
-    static it.unimi.dsi.fastutil.longs.Long2IntMap loadedForPlayers(ServerWorld world) {
-        it.unimi.dsi.fastutil.longs.Long2IntMap out = new it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap();
-        for (var entry : world.getChunkManager().ticketManager.tickets.long2ObjectEntrySet()) {
-            for (ChunkTicket ticket : entry.getValue()) {
-                if (ticket.getType() == ChunkTicketType.PLAYER_LOADING) out.put(entry.getLongKey(), ticket.getLevel());
-            }
-        }
-        return out;
-    }
-
-    static void keep(ServerWorld world, long chunk, ChunkTicketType type, int level) {
-        world.getChunkManager().ticketManager.addTicket(chunk, new ChunkTicket(type, level));
-    }
-
-    static void letGo(ServerWorld world, long chunk, ChunkTicketType type, int level) {
-        world.getChunkManager().ticketManager.removeTicket(chunk, new ChunkTicket(type, level));
-    }
-
-    // ---- comparing chunks
-
-    /**
-     * Whether two bits of a chunk are stored exactly the same way, which takes no time to see. If not, they may still
-     * hold the same blocks. A chunk that the game sent twice is always stored alike.
-     */
-    static boolean storedAlike(ReadableContainer<?> one, ReadableContainer<?> two) {
-        if (!(one instanceof PalettedContainer<?> x) || !(two instanceof PalettedContainer<?> y)) return false;
-        PalettedContainer.Data<?> a = x.data, b = y.data;
-        int size = a.palette().getSize();
-        if (size != b.palette().getSize() || a.storage().getElementBits() != b.storage().getElementBits()
-                || !java.util.Arrays.equals(a.storage().getData(), b.storage().getData())) return false;
-        // The largest kind lists every block there is, and is the same everywhere.
-        if (size > 4096) return a.palette().getClass() == b.palette().getClass();
-        for (int i = 0; i < size; i++) if (a.palette().get(i) != b.palette().get(i)) return false;
-        return true;
-    }
-
-    // ---- the world's files
-
-    /** Starts reading a chunk without waiting for it, unless it's here already. */
-    public static void startLoading(ServerWorld world, int x, int z) {
-        if (world.getChunkManager().getWorldChunk(x, z) == null) world.getChunkManager().getChunkFuture(x, z, ChunkStatus.FULL, true);
-    }
-
-    /** Every loaded chunk the files don't have the latest version of. Beds and other points of interest are written right away. */
-    public static List<WorldChunk> unwrittenChunks(MinecraftServer server) {
-        List<WorldChunk> out = new ArrayList<>();
-        for (ServerWorld world : server.getWorlds()) {
-            ServerChunkLoadingManager manager = world.getChunkManager().chunkLoadingManager;
-            for (ChunkHolder holder : manager.chunkHolders.values()) {
-                if (!holder.isAccessible() || !(holder.getLatest() instanceof WorldChunk chunk)) continue;
-                manager.pointOfInterestStorage.saveChunk(chunk.getPos());
-                if (chunk.needsSaving()) out.add(chunk);
-            }
-        }
-        return out;
-    }
-
-    public static void writeChunk(WorldChunk chunk) {
-        ((ServerWorld) chunk.getWorld()).getChunkManager().chunkLoadingManager.save(chunk);
-    }
-
-    /**
-     * Whether a chunk could change next tick without one of its blocks changing first: a furnace or hopper is working in
-     * it or right next to it, or a player can reach a chest in it.
-     */
-    public static boolean changesByItself(WorldChunk chunk) {
-        ServerWorld world = (ServerWorld) chunk.getWorld();
-        ChunkPos pos = chunk.getPos();
-        if (chunk.getBlockEntities().isEmpty() || !world.shouldTickBlocksInChunk(pos.toLong())) return false;
-        for (ServerPlayerEntity p : world.getPlayers()) if (p.getChunkPos().getChebyshevDistance(pos) <= 2) return true;
-        for (int x = pos.x - 1; x <= pos.x + 1; x++) {
-            for (int z = pos.z - 1; z <= pos.z + 1; z++) {
-                WorldChunk c = x == pos.x && z == pos.z ? chunk : world.getChunkManager().getWorldChunk(x, z);
-                if (c != null && !c.blockEntityTickers.isEmpty()) return true;
-            }
-        }
-        return false;
-    }
-
-    /** Whether flowing water, a repeater or anything else on a timer goes off in this chunk next tick. */
-    public static boolean timerGoesOff(WorldChunk chunk) {
-        ServerWorld world = (ServerWorld) chunk.getWorld();
-        long key = chunk.getPos().toLong();
-        long next = world.getTime() + 1;
-        return goesOff(world.getBlockTickScheduler(), key, next) || goesOff(world.getFluidTickScheduler(), key, next);
-    }
-
-    private static boolean goesOff(WorldTickScheduler<?> timers, long key, long next) {
-        return timers.nextTriggerTickByChunkPos.containsKey(key) && timers.nextTriggerTickByChunkPos.get(key) <= next;
-    }
-
-    /** Done once everything the game has handed over so far is really in the world's files. */
-    public static CompletableFuture<Void> filesWritten(MinecraftServer server) {
-        List<CompletableFuture<?>> pending = new ArrayList<>();
-        for (ServerWorld world : server.getWorlds()) {
-            ServerChunkLoadingManager manager = world.getChunkManager().chunkLoadingManager;
-            pending.add(manager.completeAll(false));
-            pending.add(manager.pointOfInterestStorage.storageAccess.completeAll(false));
-            if (world.entityManager.dataAccess instanceof EntityChunkDataAccess entities) {
-                pending.add(entities.storage.completeAll(false));
-            }
-            pending.add(world.getPersistentStateManager().savingFuture);
-        }
-        return CompletableFuture.allOf(pending.toArray(CompletableFuture[]::new));
-    }
-
     private static ClientChunkManager.ClientChunkMap map(Object m) {
         return (ClientChunkManager.ClientChunkMap) m;
     }
@@ -1105,10 +468,6 @@ public final class Access {
 
     public static int mapCenterZ(Object m) {
         return map(m).centerChunkZ;
-    }
-
-    public static int mapRadius(Object m) {
-        return map(m).radius;
     }
 
     public static boolean mapInRadius(Object m, int x, int z) {
@@ -1153,6 +512,32 @@ public final class Access {
         return out;
     }
 
+    /** Which pictures it goes through, and for how long. All that go through the same ones do it together. */
+    private static String rhythm(Object listener, SpriteContents.Animator a) {
+        int all = 1;
+        for (SpriteContents.AnimationFrame frame : a.animation.frames) all = 31 * (31 * all + frame.index()) + frame.time();
+        return ((SpriteAtlasTexture) listener).getId() + " " + a.animation.frames.size() + " " + Integer.toHexString(all);
+    }
+
+    static void notePictures(TextureManager textures, Map<String, int[]> notes) {
+        for (Object listener : textures.tickListeners) {
+            if (listener instanceof SpriteAtlasTexture atlas) for (SpriteContents.Animator a : atlas.animators) notes.put(rhythm(atlas, a), new int[]{a.frame, a.elapsedTimeInFrame});
+        }
+    }
+
+    static void showPictures(TextureManager textures, Map<String, int[]> notes) {
+        for (Object listener : textures.tickListeners) {
+            if (!(listener instanceof SpriteAtlasTexture atlas)) continue;
+            for (SpriteContents.Animator a : atlas.animators) {
+                int[] then = notes.get(rhythm(atlas, a));
+                if (then == null || then.length != 2 || then[0] < 0 || then[0] >= a.animation.frames.size()) continue;
+                a.frame = then[0];
+                a.elapsedTimeInFrame = then[1];
+            }
+        }
+        reuploadAnimations(textures);
+    }
+
     /** Sends every animated texture's current frame to the graphics card, so the frozen frame shows the saved ones. */
     public static void reuploadAnimations(TextureManager textures) {
         for (Object listener : textures.tickListeners) {
@@ -1191,9 +576,17 @@ public final class Access {
         built.field_64231 = t;
     }
 
-    /** Makes the renderer look at where the camera is again, after it was started over for another dimension. */
+    /** Which chunks are drawn only gets worked out again when the camera moved, and as far as the renderer knows it didn't. */
     public static void forgetCamera(WorldRenderer r) {
         r.cameraChunkX = r.cameraChunkY = r.cameraChunkZ = Integer.MIN_VALUE;
+        r.lastCameraX = r.lastCameraY = r.lastCameraZ = r.lastCameraPitch = r.lastCameraYaw = Double.MIN_VALUE;
+        r.lastTranslucencySortCameraPos = null;
+        r.chunkRenderingDataPreparer.scheduleTerrainUpdate();
+    }
+
+    /** Where the camera was when the renderer last looked. */
+    static ChunkSectionPos cameraSection(WorldRenderer r) {
+        return ChunkSectionPos.from(r.cameraChunkX, r.cameraChunkY, r.cameraChunkZ);
     }
 
     /** Shows another world, the way the game does it when you go through a portal. */
@@ -1202,8 +595,48 @@ public final class Access {
         client.joinWorld(world);
     }
 
+    /** Sodium decides about all of that by itself. */
+    private static final boolean SODIUM = FabricLoader.getInstance().isModLoaded("sodium");
+
     public static boolean terrainReady(WorldRenderer r) {
-        return r.isTerrainRenderComplete();
+        if (!r.isTerrainRenderComplete()) return false;
+        // Which chunks can be seen is worked out on another thread.
+        ChunkRenderingDataPreparer seen = r.chunkRenderingDataPreparer;
+        return SODIUM || !seen.terrainUpdateScheduled && (seen.terrainUpdateFuture == null || seen.terrainUpdateFuture.isDone()) && !seen.needsUpdate.get();
+    }
+
+    /** The light as it's drawn is only worked out once a tick, and there won't be one before the saved frame is shown. */
+    static void lightAgain(LightmapTextureManager light) {
+        light.dirty = true;
+    }
+
+    /** The search in the recipe book goes through a list of its own, and only finds what's the very same thing in both. */
+    static void searchRecipesAgain(MinecraftClient client) {
+        client.getNetworkHandler().getSearchManager().addRecipeOutputReloader(client.player.getRecipeBook(), client.world);
+    }
+
+    // ---- keys that are set to toggle
+
+    private static final int ON = 1, ON_LATER = 2;
+
+    private static KeyBinding[] mayToggle(GameOptions options) {
+        return new KeyBinding[]{options.sneakKey, options.sprintKey, options.useKey, options.attackKey};
+    }
+
+    /** Which of them are on, or come on again once the screen closes. Negative for one that has to be held. */
+    static int[] toggles(GameOptions options) {
+        return Arrays.stream(mayToggle(options)).mapToInt(key -> key instanceof StickyKeyBinding sticky && sticky.toggleGetter.getAsBoolean()
+                ? (sticky.pressed ? ON : 0) | (sticky.resetOnScreenClose ? ON_LATER : 0) : -1).toArray();
+    }
+
+    /** Never touches a key that has to be held. */
+    static void setToggles(GameOptions options, int[] then) {
+        KeyBinding[] keys = mayToggle(options);
+        for (int i = 0; i < keys.length && i < then.length; i++) {
+            if (then[i] < 0 || !(keys[i] instanceof StickyKeyBinding sticky) || !sticky.toggleGetter.getAsBoolean()) continue;
+            sticky.pressed = (then[i] & ON) != 0;
+            sticky.resetOnScreenClose = (then[i] & ON_LATER) != 0;
+        }
     }
 
     /**
@@ -1410,10 +843,49 @@ public final class Access {
     }
 
     public static void shiftToasts(ToastManager toasts, long ms) {
-        for (ToastManager.Entry<?> e : toasts.visibleEntries) {
-            if (e.startTime != -1L) e.startTime += ms;
-            if (e.fullyVisibleTime != -1L) e.fullyVisibleTime += ms;
-        }
+        for (ToastManager.Entry<?> e : toasts.visibleEntries) shift(e, ms);
+        // The name of the song that's playing.
+        if (toasts.nowPlayingToast != null) shift(toasts.nowPlayingToast, ms);
+    }
+
+    private static void shift(ToastManager.Entry<?> e, long ms) {
+        if (e.startTime != -1L) e.startTime += ms;
+        if (e.fullyVisibleTime != -1L) e.fullyVisibleTime += ms;
+    }
+
+    /** The frame rate F3 shows, and what the next one is counted with. */
+    static long[] counted(MinecraftClient c) {
+        return new long[]{MinecraftClient.currentFps, c.fpsCounter, c.nextDebugInfoUpdateTime, c.lastMetricsSampleTime};
+    }
+
+    static void setCounted(MinecraftClient c, long[] then) {
+        MinecraftClient.currentFps = (int) then[0];
+        c.fpsCounter = (int) then[1];
+        c.nextDebugInfoUpdateTime = then[2];
+        c.lastMetricsSampleTime = then[3];
+    }
+
+    public static void shiftCounted(MinecraftClient c, long ms) {
+        c.nextDebugInfoUpdateTime += ms;
+        c.lastMetricsSampleTime += ms * 1_000_000;
+    }
+
+    static boolean[] charts(MinecraftClient c) {
+        DebugHud hud = c.getDebugHud();
+        return new boolean[]{hud.renderingChartVisible, hud.renderingAndTickChartsVisible, hud.packetSizeAndPingChartsVisible};
+    }
+
+    static void setCharts(MinecraftClient c, boolean[] then) {
+        DebugHud hud = c.getDebugHud();
+        hud.renderingChartVisible = then[0];
+        hud.renderingAndTickChartsVisible = then[1];
+        hud.packetSizeAndPingChartsVisible = then[2];
+    }
+
+    static List<Object> chartLogs(MinecraftClient c) {
+        DebugHud hud = c.getDebugHud();
+        if (!hud.renderingAndTickChartsVisible && !hud.packetSizeAndPingChartsVisible) return List.of();
+        return List.of(hud.frameNanosLog, hud.tickNanosLog, hud.pingLog, hud.packetSizeLog);
     }
 
     private Access() {

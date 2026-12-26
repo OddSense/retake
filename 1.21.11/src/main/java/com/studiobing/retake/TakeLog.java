@@ -14,6 +14,8 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 
 /**
  * Notes the exact moment of every save and rewind in a small file, when the saves menu was open and when the game was in
@@ -33,6 +35,7 @@ final class TakeLog {
             .resolve(LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss")) + ".jsonl");
 
     private static final Object WRITING = new Object();
+    private static final Queue<String> LINES = new ConcurrentLinkedQueue<>();
 
     /** Loads everything a note needs while the game starts, so the first save doesn't have to wait for it. */
     static void prepare() {
@@ -122,11 +125,16 @@ final class TakeLog {
     }
 
     private static void write(JsonObject line) {
+        // There are many of those threads, so whichever one is first writes down all there is, in this order.
+        LINES.add(line + "\n");
         Util.getIoWorkerExecutor().execute(() -> {
             synchronized (WRITING) {
+                StringBuilder all = new StringBuilder();
+                for (String next; (next = LINES.poll()) != null; ) all.append(next);
+                if (all.isEmpty()) return;
                 try {
                     Files.createDirectories(FILE.getParent());
-                    Files.writeString(FILE, line + "\n", StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                    Files.writeString(FILE, all, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
                 } catch (IOException e) {
                     Retake.LOG.warn("Couldn't note a save or rewind for the cutter", e);
                 }

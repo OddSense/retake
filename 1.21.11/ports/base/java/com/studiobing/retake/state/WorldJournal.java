@@ -1,6 +1,5 @@
 package com.studiobing.retake.state;
 
-import java.util.Optional;
 import com.studiobing.retake.copy.Copier;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -12,6 +11,7 @@ import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -26,6 +26,7 @@ import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.material.Fluid;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
+import net.minecraft.world.ticks.SavedTick;
 import net.minecraft.world.ticks.ScheduledTick;
 
 /**
@@ -46,7 +47,7 @@ public final class WorldJournal {
 
     // ---- server worlds
     final LongOpenHashSet loadedAtSave = new LongOpenHashSet();
-    final LongOpenHashSet loadedSince = new LongOpenHashSet();
+    public final LongOpenHashSet loadedSince = new LongOpenHashSet();
     /** Chunks the game wrote to the world's files since the save, so the files hold something newer than the save. */
     final LongOpenHashSet writtenSince = new LongOpenHashSet();
     final Long2ObjectOpenHashMap<Ticks> ticks = new Long2ObjectOpenHashMap<>();
@@ -72,6 +73,10 @@ public final class WorldJournal {
     final Map<BlockPos, Integer> blockTurns = new HashMap<>();
     /** Chunks whose entities were moving. */
     final LongOpenHashSet tickingAtSave = new LongOpenHashSet();
+    /** The world's time. */
+    long time;
+    /** The chunks a command keeps loaded. */
+    final LongOpenHashSet forced = new LongOpenHashSet();
     /** The world's time when its chunks last had their turn. The time since then is added to how long each was lived in. */
     long lastChunkTurn;
 
@@ -79,7 +84,7 @@ public final class WorldJournal {
     final Long2ObjectOpenHashMap<LevelChunk> chunksAtSave = new Long2ObjectOpenHashMap<>();
     final IdentityHashMap<LevelChunk, Unloaded> unloaded = new IdentityHashMap<>();
     final List<EntityRecord> clientEntities = new ArrayList<>();
-    int centerX, centerZ, radius;
+    int centerX, centerZ;
 
     static final Object NONE = new Object();
 
@@ -94,9 +99,23 @@ public final class WorldJournal {
     record EntityRecord(Entity entity, UUID uuid, Copier.Node node, Copier.Node tracker) {
     }
 
-    record Ticks(List<ScheduledTick<Block>> blocks, List<ScheduledTick<Fluid>> fluids) {
+    /**
+     * What's about to happen in a chunk. The ones still waiting are of a chunk that hasn't come to life yet. The game only puts
+     * those in line once it does, and counts from then.
+     */
+    record Ticks(List<ScheduledTick<Block>> blocks, List<ScheduledTick<Fluid>> fluids, List<SavedTick<Block>> waitingBlocks, List<SavedTick<Fluid>> waitingFluids) {
         /** Most chunks have nothing going on, and there are thousands of them. */
-        static final Ticks NONE = new Ticks(List.of(), List.of());
+        static final Ticks NONE = new Ticks(List.of(), List.of(), List.of(), List.of());
+
+        Ticks and(List<SavedTick<Block>> moreBlocks, List<SavedTick<Fluid>> moreFluids) {
+            return new Ticks(blocks, fluids, both(waitingBlocks, moreBlocks), both(waitingFluids, moreFluids));
+        }
+
+        private static <T> List<T> both(List<T> some, List<T> more) {
+            List<T> all = new ArrayList<>(some);
+            all.addAll(more);
+            return List.copyOf(all);
+        }
     }
 
     /** What a client chunk held when it was dropped after the save, so it can be put back exactly. */

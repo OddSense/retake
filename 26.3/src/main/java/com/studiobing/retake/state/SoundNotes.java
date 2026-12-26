@@ -1,17 +1,10 @@
 package com.studiobing.retake.state;
 
+import com.google.gson.Gson;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParseException;
 import com.studiobing.retake.Retake;
 import com.studiobing.retake.copy.Copier;
-import org.jspecify.annotations.Nullable;
-
-import java.util.ArrayList;
-import java.util.EnumMap;
-import java.util.HashMap;
-import java.util.Iterator;
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.resources.sounds.AbstractSoundInstance;
@@ -42,6 +35,16 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.animal.bee.Bee;
 import net.minecraft.world.entity.animal.sniffer.Sniffer;
 import net.minecraft.world.entity.vehicle.minecart.AbstractMinecart;
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * What was playing at a save, written down so it can go on after the world was closed. The game never saves sounds: a
@@ -72,8 +75,8 @@ public final class SoundNotes {
         boolean linear;
         /** Its volume, pitch, spot in the world and so on, the way {@link Copier#numbers} gives them. */
         long[] numbers;
-        /** Which recording of the event it was. */
-        String file;
+        /** Which recording of the event it was, if it was playing already. */
+        @Nullable String file;
         float fileVolume, filePitch;
         boolean fileStreamed;
         int fileDistance;
@@ -99,7 +102,7 @@ public final class SoundNotes {
         SoundInstance song = Access.song(client.getMusicManager());
         Map<BlockPos, SoundInstance> songs = Access.jukeboxSongs(client.level);
         for (SoundState.Playing p : state.playing) {
-            Entry e = write(client, p.sound());
+            Entry e = write(client, p.sound(), 0);
             if (e == null) continue;
             e.spot = p.spot();
             e.music = p.sound() == song;
@@ -109,10 +112,8 @@ public final class SoundNotes {
             notes.playing.add(e);
         }
         for (Map.Entry<SoundInstance, Integer> later : Access.soundsLater(sounds).entrySet()) {
-            Entry e = write(client, later.getKey());
-            if (e == null) continue;
-            e.wait = Math.max(1, later.getValue() - Access.soundTicks(sounds));
-            notes.playing.add(e);
+            Entry e = write(client, later.getKey(), Math.max(1, later.getValue() - Access.soundTicks(sounds)));
+            if (e != null) notes.playing.add(e);
         }
         Access.volumes(sounds).forEach((category, volume) -> notes.volumes.put(category.getName(), volume));
         notes.musicVolume = Access.musicVolume(client.getMusicManager());
@@ -124,8 +125,25 @@ public final class SoundNotes {
         return notes;
     }
 
-    /** Fills in the spots, which the sound thread told us in the meantime. Off the render thread. */
-    public SoundNotes finished() {
+    private static final Gson GSON = new Gson();
+
+    /** For the save's notes. Off the render thread, and some frames after the save. */
+    public JsonElement toJson() {
+        return GSON.toJsonTree(finished());
+    }
+
+    /** What the notes say, or null if there's nothing in them. */
+    public static @Nullable SoundNotes read(@Nullable JsonElement json) {
+        try {
+            return GSON.fromJson(json, SoundNotes.class);
+        } catch (JsonParseException e) {
+            Retake.LOG.warn("Couldn't read what was playing", e);
+            return null;
+        }
+    }
+
+    /** Fills in the spots, which the sound thread told us in the meantime. */
+    private synchronized SoundNotes finished() {
         for (Iterator<Entry> it = playing.iterator(); it.hasNext(); ) {
             Entry e = it.next();
             if (e.spot == null) continue;
@@ -144,22 +162,26 @@ public final class SoundNotes {
         return this;
     }
 
-    private static @Nullable Entry write(Minecraft client, SoundInstance sound) {
+    private static @Nullable Entry write(Minecraft client, SoundInstance sound, int wait) {
         String kind = kind(sound);
         Sound file = sound.getSound();
-        if (kind == null || file == null) return null;
+        // Which recording it's going to be is only picked once it starts.
+        if (kind == null || file == null && wait == 0) return null;
         Entry e = new Entry();
+        e.wait = wait;
         e.kind = kind;
         e.event = sound.getIdentifier().toString();
         e.category = sound.getSource().getName();
         e.linear = sound.getAttenuation() == SoundInstance.Attenuation.LINEAR;
         e.numbers = Copier.numbers(sound, layout(kind, sound));
-        e.file = file.getLocation().toString();
-        // Dice of their own, so writing this down doesn't roll the ones of the sound.
-        e.fileVolume = file.getVolume().sample(RandomSource.create(0));
-        e.filePitch = file.getPitch().sample(RandomSource.create(0));
-        e.fileStreamed = file.shouldStream();
-        e.fileDistance = file.getAttenuationDistance();
+        if (file != null) {
+            e.file = file.getLocation().toString();
+            // Dice of their own, so writing this down doesn't roll the ones of the sound.
+            e.fileVolume = file.getVolume().sample(RandomSource.create(0));
+            e.filePitch = file.getPitch().sample(RandomSource.create(0));
+            e.fileStreamed = file.shouldStream();
+            e.fileDistance = file.getAttenuationDistance();
+        }
         Entity owner = PLAIN.equals(kind) ? null : Copier.firstOf(sound, Entity.class, client.player);
         e.entity = owner == null ? null : owner.getStringUUID();
         return e;
@@ -236,8 +258,8 @@ public final class SoundNotes {
     }
 
     private static @Nullable SoundInstance read(Minecraft client, Entry e, List<SoundInstance> made) {
-        Identifier id = Identifier.tryParse(e.event), file = Identifier.tryParse(e.file);
-        if (id == null || file == null || e.numbers == null) return null;
+        Identifier id = Identifier.tryParse(e.event), file = e.file == null ? null : Identifier.tryParse(e.file);
+        if (id == null || file == null && e.wait == 0 || e.numbers == null) return null;
         Entity owner = null;
         if (e.entity != null) {
             UUID uuid = UUID.fromString(e.entity);
@@ -253,7 +275,7 @@ public final class SoundNotes {
         if (sound != null) made.remove(sound);
         else sound = make(client, e, id, owner);
         if (sound == null || !Copier.setNumbers(sound, layout(e.kind, sound), e.numbers)) return null;
-        Access.setSound(sound, new Sound(file, ConstantFloat.of(e.fileVolume), ConstantFloat.of(e.filePitch),
+        if (file != null) Access.setSound(sound, new Sound(file, ConstantFloat.of(e.fileVolume), ConstantFloat.of(e.filePitch),
                 1, Sound.Type.FILE, e.fileStreamed, false, e.fileDistance));
         return sound;
     }

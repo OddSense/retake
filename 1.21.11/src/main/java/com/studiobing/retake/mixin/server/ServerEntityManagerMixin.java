@@ -1,7 +1,5 @@
 package com.studiobing.retake.mixin.server;
 
-import java.util.stream.Stream;
-import org.spongepowered.asm.mixin.Unique;
 import com.studiobing.retake.StoredSaves;
 import com.studiobing.retake.state.Journals;
 import com.studiobing.retake.state.ServerState;
@@ -9,10 +7,14 @@ import net.minecraft.entity.Entity;
 import net.minecraft.server.world.ServerEntityManager;
 import net.minecraft.world.entity.EntityLike;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
+
+import java.util.Set;
+import java.util.stream.Stream;
 
 /** Tells the saves which entities are new and which were read from disk, and keeps two entities from ever sharing a number. */
 @Mixin(ServerEntityManager.class)

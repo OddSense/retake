@@ -39,11 +39,11 @@ final class WarmUp {
         IntegratedServer server = client.getServer();
         if (server == null && !Follower.on()) return;
         List<Consumer<Copier.Capture>> targets = new ArrayList<>(ClientState.everything(client));
+        Thumbnails.practice(client);
         if (server == null) {
             start(targets);
             return;
         }
-        Thumbnails.practice(client);
         server.execute(() -> {
             targets.addAll(ServerState.everything(server));
             start(targets);

@@ -1,28 +1,40 @@
 package com.studiobing.retake;
 
+import com.google.gson.JsonElement;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.textures.FilterMode;
 import com.studiobing.retake.state.Access;
+import com.studiobing.retake.state.Drifting;
+import com.studiobing.retake.state.SoundNotes;
 import com.studiobing.retake.state.SoundState;
+import com.studiobing.retake.state.YourBody;
+import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gl.RenderPipelines;
 import net.minecraft.client.gui.DrawContext;
-import net.minecraft.client.texture.NativeImage;
-import net.minecraft.client.texture.NativeImageBackedTexture;
-import net.minecraft.server.network.ChunkFilter;
-import net.minecraft.util.Identifier;
-import net.minecraft.client.MinecraftClient;
+import net.minecraft.client.gui.screen.DeathScreen;
 import net.minecraft.client.gui.screen.MessageScreen;
 import net.minecraft.client.gui.screen.ProgressScreen;
+import net.minecraft.client.gui.screen.ReconfiguringScreen;
 import net.minecraft.client.gui.screen.Screen;
+import net.minecraft.client.gui.screen.TitleScreen;
 import net.minecraft.client.gui.screen.world.LevelLoadingScreen;
 import net.minecraft.client.option.KeyBinding;
+import net.minecraft.client.texture.NativeImage;
+import net.minecraft.client.texture.NativeImageBackedTexture;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.integrated.IntegratedServer;
+import net.minecraft.server.network.ChunkFilter;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.Util;
 import org.jspecify.annotations.Nullable;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
 import java.util.UUID;
+import java.util.function.Supplier;
 
 /**
  * Covers the reload that a save from an earlier session needs. The save's picture fills the screen, with a progress
@@ -30,6 +42,9 @@ import java.util.UUID;
  *
  * <p>The reopened world is held still until then, so it's seen from the saved moment on. Before the picture goes away,
  * the running game makes its own copy of that moment. From then on, rewinding to this save is seamless.
+ *
+ * <p>If the world is on a server, that one opens it again (see {@link Reopen}), and says when to go on. All there is to do here
+ * is to wait behind the picture.
  */
 public final class Curtain {
     private enum Stage {
@@ -39,6 +54,8 @@ public final class Curtain {
         RELOADING,
         /** You're in the world, and it's held still while its chunks arrive and are drawn. */
         DRAWING,
+        /** Everything is there, but maybe not for everyone else on the server. */
+        WAITING,
         /** The screen that was open at the save is being opened again. */
         REOPENING,
         /** The world runs again, and the game is copying it for the next rewind. */
@@ -50,6 +67,7 @@ public final class Curtain {
     private static final long MAX_DRAWING_MILLIS = 10_000;
     private static final long MAX_REMEMBERING_MILLIS = 3000;
     private static final long MAX_REOPENING_MILLIS = 1500;
+    private static final long MAX_LEAVING_MILLIS = 15_000, MAX_WAITING_MILLIS = 90_000, MAX_ELSEWHERE_MILLIS = 8000;
 
     private static Stage stage = Stage.DOWN;
     private static @Nullable Save target;
@@ -63,6 +81,13 @@ public final class Curtain {
     private static long lastChange;
     private static int chunks;
     private static int chunksExpected;
+
+    /** The world is on a server. */
+    private static boolean elsewhere;
+    /** What the server said about it last, and hasn't been listened to yet. */
+    private static volatile Wire.@Nullable Reopening heard;
+    /** Your game has left the world it was in. The server says when everyone sees the new one. */
+    private static boolean gone, over;
 
     private static volatile boolean up;
     private static volatile boolean serverReopened;
@@ -78,10 +103,10 @@ public final class Curtain {
 
     /** Whether your game's ticks wait for the picture to go away. */
     public static boolean holdsClient() {
-        return stage == Stage.DRAWING || stage == Stage.REOPENING || stage == Stage.REMEMBERING;
+        return stage == Stage.DRAWING || stage == Stage.WAITING || stage == Stage.REOPENING || stage == Stage.REMEMBERING;
     }
 
-    /** The world already runs again behind the picture, for the last moment before it goes away. */
+    /** The last moment before the picture goes away. */
     public static boolean running() {
         return stage == Stage.REMEMBERING;
     }
@@ -94,26 +119,105 @@ public final class Curtain {
     /** @param stay whether the saved frame stays until something is pressed */
     static void rewind(Save save, boolean stay) {
         if (stage != Stage.DOWN) return;
-        stays = stay;
         MinecraftClient client = MinecraftClient.getInstance();
-        start = stageStart = shownAt = Util.getMeasuringTimeMs();
-        startNanos = Util.getMeasuringTimeNano();
-        stage = Stage.RELOADING;
+        IntegratedServer server = client.getServer();
+        if (server == null || !StoredSaves.fits(server, save)) return;
+        // The save's own picture is thrown away with the old world.
+        NativeImage from = save.thumbnail == null ? null : save.thumbnail.getImage(), picture = null;
+        if (from != null) {
+            picture = new NativeImage(from.getWidth(), from.getHeight(), false);
+            picture.copyFrom(from);
+        }
+        cover(client, picture, stay);
+        elsewhere = false;
         number = -1;
-        shown = 0;
-        takePicture(client, save);
-        Access.showCursor(client, false);
-        SoundState.quiet();
-        up = true;
         working = true;
         client.execute(() -> {
             try {
-                if (StoredSaves.rewind(client, save)) number = save.number;
+                if (reload(client, save)) number = save.number;
             } finally {
                 working = false;
                 stageStart = Util.getMeasuringTimeMs();
             }
         });
+    }
+
+    private static void cover(MinecraftClient client, @Nullable NativeImage picture, boolean stay) {
+        stays = stay;
+        start = stageStart = shownAt = Util.getMeasuringTimeMs();
+        startNanos = Util.getMeasuringTimeNano();
+        stage = Stage.RELOADING;
+        shown = 0;
+        show(client, picture);
+        Access.showCursor(client, false);
+        SoundState.quiet();
+        up = true;
+    }
+
+    /** Closes the world, puts the saved files in place and opens it again. */
+    private static boolean reload(MinecraftClient client, Save save) {
+        IntegratedServer server = client.getServer();
+        Path stored = save.stored;
+        if (server == null || stored == null || client.world == null) return false;
+        Path root = StoredSaves.root(server);
+        int number = save.number;
+        client.world.disconnect(Text.translatable("retake.rewinding"));
+        client.disconnect(new MessageScreen(Text.translatable("retake.rewinding")), false);
+        boolean swapped = false;
+        try {
+            StoredSaves.swap(root, StoredSaves.world(stored), false);
+            Saves.goTo(number);
+            swapped = true;
+        } catch (IOException | UncheckedIOException e) {
+            Retake.LOG.error("Couldn't rewind to save {}, the world was left as it was", number, e);
+        }
+        client.createIntegratedServerLoader().start(root.getFileName().toString(), () -> client.setScreen(new TitleScreen()));
+        return swapped;
+    }
+
+    // ================================================================ on a server
+
+    /** Any thread: the server is about to open its world again, or everyone is back in it. */
+    static void hear(Wire.Reopening what) {
+        heard = what;
+    }
+
+    /** Render thread, every frame, and right before your game leaves the world for it. */
+    static void listen(MinecraftClient client) {
+        Wire.Reopening what = heard;
+        if (what == null) return;
+        heard = null;
+        if (what.number() < 0) {
+            over = true;
+            return;
+        }
+        if (stage != Stage.DOWN) return;
+        NativeImage picture = null;
+        try {
+            if (what.png().length > 0) picture = NativeImage.read(what.png());
+        } catch (IOException e) {
+            Retake.LOG.warn("Couldn't read the picture of the server's save {}", what.number(), e);
+        }
+        cover(client, picture, what.stay());
+        elsewhere = true;
+        gone = over = false;
+        number = what.number();
+        target = YourNotes.read(number, what.notes());
+    }
+
+    /** Your game is leaving the world it was in. */
+    static void leaving() {
+        gone = true;
+    }
+
+    /** Your game copies itself for the save the world was opened again at, so it's the old one it has to be a copy of. */
+    static void fill(Save save) {
+        if (!waitsFor(save.number)) return;
+        save.reopened = true;
+        save.madeAt = target.madeAt;
+        save.clock = target.clock;
+        save.patternClock = target.patternClock;
+        save.stance = target.stance;
     }
 
     // ================================================================ what you see
@@ -130,13 +234,9 @@ public final class Curtain {
     private static float shown;
     private static long shownAt;
 
-    /** The save's own picture is thrown away with the old world, so this one is a copy. */
-    private static void takePicture(MinecraftClient client, Save save) {
+    private static void show(MinecraftClient client, @Nullable NativeImage image) {
         pictureWidth = 0;
-        NativeImage from = save.thumbnail == null ? null : save.thumbnail.getImage();
-        if (from == null) return;
-        NativeImage image = new NativeImage(from.getWidth(), from.getHeight(), false);
-        image.copyFrom(from);
+        if (image == null) return;
         NativeImageBackedTexture texture = new NativeImageBackedTexture(() -> "Retake curtain", image);
         // It's stretched a lot, and hard pixels would show.
         texture.sampler = RenderSystem.getSamplerCache().get(FilterMode.LINEAR);
@@ -174,7 +274,7 @@ public final class Curtain {
     }
 
     private static float progress(MinecraftClient client, long now) {
-        if (stage == Stage.REOPENING || stage == Stage.REMEMBERING) return 1;
+        if (stage == Stage.WAITING || stage == Stage.REOPENING || stage == Stage.REMEMBERING) return 1;
         if (stage == Stage.DRAWING) {
             float arrived = Math.min(1, (float) chunks / Math.max(1, chunksExpected));
             float quiet = Math.min(1, (float) (now - lastChange) / QUIET_MILLIS);
@@ -196,23 +296,29 @@ public final class Curtain {
 
     /** Start of every frame, also while no world is open. */
     static void onFrame(MinecraftClient client) {
+        listen(client);
         if (stage == Stage.DOWN || working) return;
         long now = Util.getMeasuringTimeMs();
         switch (stage) {
             case RELOADING -> {
+                if (elsewhere && !gone) {
+                    if (now - stageStart > MAX_LEAVING_MILLIS || client.world == null) lift(client);
+                    return;
+                }
                 Screen screen = client.currentScreen;
-                if (screen == null && client.world != null && client.player != null) {
+                if (!inTheWay(screen) && client.world != null && client.player != null) {
                     enter(Stage.DRAWING, now);
                     lastChange = now;
                     chunks = 0;
                     chunksExpected = countChunks(client);
-                } else if (screen != null && !(screen instanceof LevelLoadingScreen || screen instanceof MessageScreen || screen instanceof ProgressScreen)) {
+                } else if (screen != null && !(screen instanceof LevelLoadingScreen || screen instanceof MessageScreen || screen instanceof ProgressScreen
+                        || screen instanceof ReconfiguringScreen)) {
                     // Something went wrong and the game is asking about it.
                     lift(client);
                 }
             }
             case DRAWING -> {
-                if (client.world == null || client.currentScreen != null) {
+                if (client.world == null || inTheWay(client.currentScreen)) {
                     lift(client);
                     return;
                 }
@@ -222,9 +328,14 @@ public final class Curtain {
                     lastChange = now;
                 }
                 if (now - lastChange < QUIET_MILLIS && now - stageStart < MAX_DRAWING_MILLIS) return;
-                Access.settle(client);
+                YourBody.settle(client);
+                Drifting.grow(client);
+                if (elsewhere) {
+                    enter(Stage.WAITING, now);
+                    return;
+                }
                 target = number < 0 ? null : Saves.all.stream().filter(s -> s.number == number).findFirst().orElse(null);
-                reopened = null;
+                reopened = client.currentScreen;
                 OpenScreen open = target == null ? null : target.openScreen;
                 IntegratedServer server = client.getServer();
                 if (open == null || server == null) {
@@ -242,24 +353,41 @@ public final class Curtain {
                         serverReopened = true;
                     }
                 });
-                open.reopen(client);
+                SeenScreen.reopen(open, client);
+            }
+            case WAITING -> {
+                if (client.world == null || !over && (inTheWay(client.currentScreen) || now - stageStart > MAX_WAITING_MILLIS)) {
+                    lift(client);
+                    return;
+                }
+                Follower.ready();
+                if (!over) return;
+                reopened = client.currentScreen;
+                if (target.openScreen == null) {
+                    remember(client, now);
+                    return;
+                }
+                enter(Stage.REOPENING, now);
+                serverReopened = true;
+                SeenScreen.reopen(target.openScreen, client);
             }
             case REOPENING -> {
                 OpenScreen open = target.openScreen;
-                boolean there = serverReopened && (!open.isContainer() || client.currentScreen != null);
+                boolean there = serverReopened && (!open.fromWorld() || client.currentScreen != null);
                 if (!there && now - stageStart < MAX_REOPENING_MILLIS && client.world != null) return;
                 reopened = client.currentScreen;
                 if (reopened != null) {
-                    open.settle(client);
+                    SeenScreen.settle(open, client);
                     Access.setCursor(client, open.cursorX * client.getWindow().getWidth(), open.cursorY * client.getWindow().getHeight());
-                } else {
+                } else if (open.kind != null) {
                     Retake.LOG.warn("Save {}: couldn't open its screen again ({})", number, open.kind);
                 }
                 remember(client, now);
             }
             case REMEMBERING -> {
-                Save save = target;
-                boolean done = save == null || save.complete() && SoundState.ready() || now - stageStart > MAX_REMEMBERING_MILLIS;
+                Save copy = elsewhere ? Follower.copy(number) : null, save = copy == null ? target : copy;
+                boolean there = elsewhere ? copy != null : save != null && save.complete();
+                boolean done = save == null || there && SoundState.ready() || now - stageStart > (elsewhere ? MAX_ELSEWHERE_MILLIS : MAX_REMEMBERING_MILLIS);
                 if (!done && client.world != null && client.currentScreen == reopened) return;
                 Retake.LOG.info("Save {} reopened after {} ms, {} chunks", number, now - start, chunks);
                 lift(client);
@@ -269,10 +397,11 @@ public final class Curtain {
                     long lifted = Util.getMeasuringTimeNano();
                     TakeLog.rewound(save, startNanos, lifted, lifted, lifted);
                 }
-                if (reopened != null) Access.catchUp(client, Retake.rewindKey);
+                if (reopened != null) Access.catchUp(client, RetakeClient.rewindKey);
                 // Picked from the menu, or still holding the key: look at the saved frame, like with any other rewind.
-                if (save != null && save.complete() && client.currentScreen == reopened && (stays || Access.reallyPressed(Retake.rewindKey))) {
-                    Timeline.requestRewind(save, stays);
+                if (there && client.currentScreen == reopened && (stays || Access.reallyPressed(RetakeClient.rewindKey))) {
+                    if (!elsewhere) Timeline.requestRewind(save, stays);
+                    else if (Remote.on()) Remote.lookAt(save, stays);
                 }
             }
             default -> {
@@ -280,17 +409,33 @@ public final class Curtain {
         }
     }
 
+    /** Whether the game is showing something that has nothing to do with the save. Someone who was dead at it still is. */
+    private static boolean inTheWay(@Nullable Screen screen) {
+        return screen != null && !(screen instanceof DeathScreen);
+    }
+
     /** Lets the world go on, and has the game copy it right away. */
     private static void remember(MinecraftClient client, long now) {
-        if (target != null && target.sounds != null) target.sounds.play(client);
+        Supplier<JsonElement> sounds = target == null ? null : target.sounds;
+        SoundNotes notes = sounds == null ? null : SoundNotes.read(sounds.get());
+        if (notes != null) notes.play(client);
         enter(Stage.REMEMBERING, now);
+        // Your game keeps the chat when it leaves a world like that, but all of it is from after the save.
+        client.inGameHud.getChatHud().clear(false);
+        if (elsewhere) Follower.readyAgain();
         IntegratedServer server = client.getServer();
         Save save = target;
         if (server == null) return;
+        // Everything still stands still during the first ticks, and goes on right before the copy.
         server.execute(() -> {
-            release(server);
-            if (save != null) Timeline.remember(save);
+            if (save != null) Timeline.remember(server, save);
+            else release(server);
         });
+    }
+
+    /** Whether this is the copy that's made of a world that was just reopened. */
+    static boolean waitsFor(int save) {
+        return elsewhere && up && target != null && save == number;
     }
 
     private static void enter(Stage next, long now) {
@@ -300,13 +445,20 @@ public final class Curtain {
 
     private static void lift(MinecraftClient client) {
         OpenScreen open = target == null ? null : target.openScreen;
+        Save save = target;
         stage = Stage.DOWN;
         up = false;
+        // Everyone else may still be waiting for your game to say that it's there.
+        if (elsewhere) InitialJoin.wanted();
+        elsewhere = false;
         target = null;
         if (pictureWidth > 0) client.getTextureManager().destroyTexture(PICTURE);
         pictureWidth = 0;
         IntegratedServer server = client.getServer();
-        if (server != null) server.execute(() -> release(server));
+        if (server != null) server.execute(() -> {
+            Timeline.uncovered(server, save);
+            release(server);
+        });
         SoundState.uncover(client);
         if (client.currentScreen != null) {
             client.mouse.unlockCursor();
@@ -330,7 +482,7 @@ public final class Curtain {
         if (serverHeld) server.getTickManager().setFrozen(true);
     }
 
-    private static void release(MinecraftServer server) {
+    static void release(MinecraftServer server) {
         if (!serverHeld) return;
         serverHeld = false;
         server.getTickManager().setFrozen(false);

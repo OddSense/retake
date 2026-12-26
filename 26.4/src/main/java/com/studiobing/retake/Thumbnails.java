@@ -11,6 +11,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.renderer.RenderPassLayouts;
 import net.minecraft.client.renderer.pipeline.RenderPipelines;
+import net.minecraft.network.protocol.common.ClientboundCustomPayloadPacket;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Util;
 import org.jspecify.annotations.Nullable;
@@ -48,6 +49,7 @@ final class Thumbnails {
     }
 
     private static void finish(Minecraft client, Save save, NativeImage small) {
+        // Whether you host the world or not: a server may ask for it. And the world may be closing already, which waits for this.
         save.picture.complete(png(small));
         client.execute(() -> store(client, save, small));
     }
@@ -102,6 +104,40 @@ final class Thumbnails {
         client.execute(() -> store(client, save, image));
     }
 
+    // ================================================================ a friend's menu
+
+    /** For the menu of a moderator whose own game has no picture of this save. */
+    static void send(Party.Guest to, Save save) {
+        save.picture.thenAcceptAsync(png -> {
+            byte[] small = small(png);
+            if (small.length > 0) to.send(new ClientboundCustomPayloadPacket(new Wire.Picture(save.number, small)));
+        }, Util.backgroundExecutor());
+    }
+
+    /** Off the render thread: just wide enough for the menu. Bigger ones would take a while to get to someone. */
+    static byte[] small(byte[] png) {
+        if (png.length == 0) return png;
+        try (NativeImage image = NativeImage.read(png); NativeImage small = shrink(image, Math.max(1, Math.ceilDiv(image.getWidth(), Pictures.WIDE_ENOUGH)))) {
+            return png(small);
+        } catch (IOException e) {
+            Retake.LOG.warn("Couldn't make a picture smaller", e);
+            return new byte[0];
+        }
+    }
+
+    /** And that's how it arrives. */
+    static void receive(Minecraft client, Save save, byte[] png) {
+        Util.backgroundExecutor().execute(() -> {
+            try {
+                show(client, save, png);
+            } catch (IOException e) {
+                Retake.LOG.warn("Couldn't read the picture of the host's save {}", save.number, e);
+            }
+        });
+    }
+
+    // ================================================================
+
     /** Each pixel is the average of the block it covers. Works for any size, odd ones included. */
     private static NativeImage shrink(NativeImage full, int factor) {
         int fw = full.getWidth(), fh = full.getHeight();
@@ -126,16 +162,26 @@ final class Thumbnails {
         return small;
     }
 
+    private static int made;
+
     private static void store(Minecraft client, Save save, NativeImage image) {
-        if (!Saves.all.contains(save)) {
+        if (!Saves.all.contains(save) && !Follower.keeps(save)) {
             image.close();
             return;
         }
-        Identifier id = Identifier.fromNamespaceAndPath(Retake.ID, "thumbnail/" + save.number);
+        drop(save);
+        Identifier id = Identifier.fromNamespaceAndPath(Retake.ID, "thumbnail/" + made++);
         save.thumbnail = new Picture(id, image, FilterMode.NEAREST);
         save.thumbnailId = id;
         save.thumbWidth = image.getWidth();
         save.thumbHeight = image.getHeight();
+    }
+
+    /** Nobody looks at it anymore. */
+    static void drop(Save save) {
+        if (save.thumbnail != null) save.thumbnail.close();
+        save.thumbnailId = null;
+        save.thumbnail = null;
     }
 
     private Thumbnails() {

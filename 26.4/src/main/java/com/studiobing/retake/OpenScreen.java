@@ -2,33 +2,15 @@ package com.studiobing.retake;
 
 import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
-import com.studiobing.retake.state.Access;
-import org.jspecify.annotations.Nullable;
-
-import java.util.HashMap;
-import java.util.Map;
-import java.util.UUID;
-import java.util.WeakHashMap;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.ChatScreen;
-import net.minecraft.client.gui.screens.PauseScreen;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.gui.screens.achievement.StatsScreen;
-import net.minecraft.client.gui.screens.advancements.AdvancementsScreen;
-import net.minecraft.client.gui.screens.inventory.BookViewScreen;
-import net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
-import net.minecraft.client.gui.screens.inventory.InventoryScreen;
-import net.minecraft.client.gui.screens.inventory.MenuAccess;
-import net.minecraft.client.gui.screens.options.OptionsScreen;
-import net.minecraft.client.gui.screens.options.OptionsSubScreen;
+import com.studiobing.retake.state.WorldAccess;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.RegistryAccess;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.stats.Stat;
+import net.minecraft.stats.Stats;
 import net.minecraft.util.Prediction;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
@@ -43,9 +25,25 @@ import net.minecraft.world.inventory.MerchantContainer;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.inventory.TransientCraftingContainer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.trading.MerchantOffer;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.SignBlock;
+import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.entity.SignTextSlot;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+import java.util.WeakHashMap;
 
 /**
  * The screen that was open at a save, written down so it can be opened again after the world was closed. The game's own
@@ -55,8 +53,10 @@ import net.minecraft.world.phys.Vec3;
  * <p>These fields are what's in the save's notes. The server fills in the container, your game fills in the rest.
  */
 public final class OpenScreen {
-    private static final String CONTAINER = "container", INVENTORY = "inventory", CREATIVE = "creative", MENU = "menu",
-            OPTIONS = "options", ADVANCEMENTS = "advancements", STATISTICS = "statistics", CHAT = "chat", BOOK = "book";
+    private static final String LOOM = "minecraft:loom";
+    private static final int LOOM_RESULT = 3;
+    static final String CONTAINER = "container", INVENTORY = "inventory", CREATIVE = "creative", MENU = "menu",
+            OPTIONS = "options", ADVANCEMENTS = "advancements", STATISTICS = "statistics", CHAT = "chat", BOOK = "book", WRITING = "writing", SIGN = "sign", SIGN_BACK = "sign_back";
 
     @Nullable String kind;
     @Nullable String container;
@@ -68,7 +68,10 @@ public final class OpenScreen {
     @Nullable String text;
     @Nullable String tab;
     float scroll;
+    /** The page of a book, or the line of a sign. */
     int page;
+    /** What was written so far on those. */
+    @Nullable List<String> lines;
     /** As a share of the window, which may have another size by then. */
     double cursorX, cursorY;
 
@@ -132,6 +135,8 @@ public final class OpenScreen {
         if (handler != player.inventoryMenu) {
             s.where = OPENED.get(handler);
             s.container = name(handler);
+        } else {
+            s.where = sign(player);
         }
         for (Slot slot : handler.slots) {
             if (slot.hasItem() && onlyInScreen(handler, slot, s.where)) s.items.put(slot.index, write(slot.getItem(), registries));
@@ -140,63 +145,103 @@ public final class OpenScreen {
         return s;
     }
 
+    /** The sign somebody is writing on. Nobody else can until they're done. */
+    private static @Nullable Where sign(ServerPlayer player) {
+        ChunkPos at = player.chunkPosition();
+        for (int x = at.x - 1; x <= at.x + 1; x++) {
+            for (int z = at.z - 1; z <= at.z + 1; z++) {
+                LevelChunk chunk = player.level().getChunkSource().getChunkNow(x, z);
+                if (chunk == null) continue;
+                for (BlockEntity be : chunk.getBlockEntities().values()) {
+                    if (!(be instanceof SignBlockEntity sign) || !player.getUUID().equals(sign.getPlayerWhoMayEdit())) continue;
+                    Where w = new Where();
+                    w.x = be.getBlockPos().getX();
+                    w.y = be.getBlockPos().getY();
+                    w.z = be.getBlockPos().getZ();
+                    return w;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Server thread, when the world's files are written, which is a moment after the save. Whoever closed their screen in
+     * between has everything back that was on the cursor, so it must not be in here too. And what's only in a screen that wasn't
+     * open at the save goes to the inventory, because the files have it nowhere.
+     */
+    static @Nullable OpenScreen recount(@Nullable OpenScreen then, ServerPlayer player) {
+        OpenScreen now = onServer(player), s = then;
+        if (s == null) {
+            if (now.items.isEmpty() && now.held == null) return null;
+            s = new OpenScreen();
+        }
+        // On a slow computer the game may not have said yet what kind of screen it was.
+        boolean same = s.isContainer() || s.kind == null && s.container != null ? Objects.equals(s.container, now.container) && same(s.where, now.where) : now.container == null && (s.kind == null || INVENTORY.equals(s.kind));
+        if (same) {
+            s.items = now.items;
+        } else {
+            s.items = new HashMap<>();
+            for (JsonElement item : now.items.values()) s.items.put(-1 - s.items.size(), item);
+        }
+        if (!CREATIVE.equals(s.kind)) s.held = now.held;
+        return s;
+    }
+
+    /** Everything in here that's in no file. */
+    List<ItemStack> loose(RegistryAccess registries) {
+        forgetBanner();
+        List<ItemStack> all = new ArrayList<>();
+        for (JsonElement item : items.values()) all.add(read(item, registries));
+        if (!CREATIVE.equals(kind)) all.add(read(held, registries));
+        all.removeIf(ItemStack::isEmpty);
+        return all;
+    }
+
+    /** Saves from before 0.49.0 have the banner a loom would make in them. */
+    private void forgetBanner() {
+        if (LOOM.equals(container)) items.remove(LOOM_RESULT);
+    }
+
+    /** They've got it back some other way. */
+    void forgetLoose() {
+        items = new HashMap<>();
+        if (!CREATIVE.equals(kind)) held = null;
+    }
+
+    private static boolean same(@Nullable Where a, @Nullable Where b) {
+        return a == b || a != null && b != null && Objects.equals(a.entity, b.entity) && a.x == b.x && a.y == b.y && a.z == b.z;
+    }
+
+    /** Set while a screen is opened again. Nothing in the world may hear that, least of all a sculk sensor. */
+    private static volatile boolean opening;
+
+    public static boolean opening() {
+        return opening;
+    }
+
     /** Whether the game would hand this item back when the screen closes, because no chest or player really holds it. */
     private static boolean onlyInScreen(AbstractContainerMenu handler, Slot slot, @Nullable Where where) {
         Container in = slot.container;
         if (in instanceof TransientCraftingContainer) return true;
         if (in instanceof MerchantContainer) return slot.getContainerSlot() < 2; // the third is what you'd get
-        return in instanceof SimpleContainer && where != null && where.entity == null && !(handler instanceof ChestMenu);
+        // The banner a loom would make is in one like that, too, but nobody can put anything there.
+        return in instanceof SimpleContainer && where != null && where.entity == null && !(handler instanceof ChestMenu) && slot.mayPlace(slot.getItem());
     }
 
-    /** Render thread, at the save. Null if there's nothing to bring back. */
-    static @Nullable OpenScreen onClient(Minecraft client, @Nullable OpenScreen s) {
-        Screen screen = client.gui.screen();
-        if (screen == null || s == null) return null;
-        if (screen instanceof CreativeModeInventoryScreen creative) {
-            s.kind = CREATIVE;
-            s.tab = Access.creativeTab();
-            s.scroll = Access.creativeScroll(creative);
-            s.text = Access.creativeSearch(creative);
-            // In creative, only your game knows what's on the cursor.
-            ItemStack held = creative.getMenu().getCarried();
-            s.held = held.isEmpty() ? null : write(held, client.level.registryAccess());
-        } else if (screen instanceof InventoryScreen) {
-            s.kind = INVENTORY;
-        } else if (screen instanceof MenuAccess<?>) {
-            s.kind = CONTAINER;
-        } else if (screen instanceof BookViewScreen book) {
-            s.kind = BOOK;
-            s.page = Access.bookPage(book);
-        } else if (screen instanceof ChatScreen chat) {
-            s.kind = CHAT;
-            s.text = Access.chatText(chat);
-        } else if (screen instanceof AdvancementsScreen) {
-            s.kind = ADVANCEMENTS;
-        } else if (screen instanceof StatsScreen) {
-            s.kind = STATISTICS;
-        } else if (screen instanceof OptionsScreen || screen instanceof OptionsSubScreen) {
-            s.kind = OPTIONS;
-        } else if (screen instanceof PauseScreen) {
-            s.kind = MENU;
-        }
-        s.cursorX = Access.cursorX(client.mouseHandler) / Math.max(1, client.getWindow().getScreenWidth());
-        s.cursorY = Access.cursorY(client.mouseHandler) / Math.max(1, client.getWindow().getScreenHeight());
-        return s;
-    }
-
-    private static @Nullable JsonElement write(ItemStack stack, RegistryAccess registries) {
+    static @Nullable JsonElement write(ItemStack stack, RegistryAccess registries) {
         return ItemStack.CODEC.encodeStart(registries.createSerializationContext(JsonOps.INSTANCE), stack)
                 .resultOrPartial(e -> Retake.LOG.error("Couldn't write {}: {}", stack, e)).orElse(null);
     }
 
-    private static ItemStack read(@Nullable JsonElement json, RegistryAccess registries) {
+    static ItemStack read(@Nullable JsonElement json, RegistryAccess registries) {
         if (json == null) return ItemStack.EMPTY;
         return ItemStack.CODEC.parse(registries.createSerializationContext(JsonOps.INSTANCE), json)
                 .resultOrPartial(e -> Retake.LOG.error("Couldn't read {}: {}", json, e)).orElse(ItemStack.EMPTY);
     }
 
     private static @Nullable String name(AbstractContainerMenu handler) {
-        return Access.containerType(handler) == null ? null : String.valueOf(BuiltInRegistries.MENU.getKey(Access.containerType(handler)));
+        return WorldAccess.containerType(handler) == null ? null : String.valueOf(BuiltInRegistries.MENU.getKey(WorldAccess.containerType(handler)));
     }
 
     // ================================================================ opening it again
@@ -205,19 +250,31 @@ public final class OpenScreen {
         return CONTAINER.equals(kind);
     }
 
+    boolean isSign() {
+        return SIGN.equals(kind) || SIGN_BACK.equals(kind);
+    }
+
+    /** Whether it's the world that opens this one, and your game only shows it. */
+    boolean fromWorld() {
+        return isContainer() || isSign();
+    }
+
     /** Server thread: opens the container and puts the loose items back in it, or in your inventory if it can't be opened. */
     void reopen(ServerPlayer player) {
         RegistryAccess registries = player.level().registryAccess();
-        if (isContainer() && where != null) {
+        if (fromWorld() && where != null) {
+            opening = true;
             try {
                 open(player);
             } catch (RuntimeException e) {
                 Retake.LOG.error("Couldn't open {} again", container, e);
             }
+            opening = false;
             using = null;
         }
+        forgetBanner();
         AbstractContainerMenu handler = player.containerMenu;
-        boolean there = isContainer() ? handler != player.inventoryMenu && java.util.Objects.equals(container, name(handler)) : INVENTORY.equals(kind);
+        boolean there = isContainer() ? handler != player.inventoryMenu && Objects.equals(container, name(handler)) : INVENTORY.equals(kind);
         items.forEach((slot, json) -> {
             ItemStack stack = read(json, registries);
             if (there && slot >= 0 && slot < handler.slots.size() && !handler.getSlot(slot).hasItem()) handler.getSlot(slot).setByPlayer(stack);
@@ -236,55 +293,28 @@ public final class OpenScreen {
         using = where;
         if (where.entity != null) {
             Entity entity = world.getEntity(UUID.fromString(where.entity));
-            if (entity instanceof AbstractVillager) player.interactOn(entity, InteractionHand.MAIN_HAND, entity.position());
+            if (entity instanceof AbstractVillager merchant) talk(player, merchant);
             else if (entity instanceof HasCustomInventoryScreen mount) mount.openCustomInventoryScreen(player);
             else if (entity instanceof MenuProvider factory) player.openMenu(factory);
             return;
         }
         BlockPos pos = where.pos();
         BlockState state = world.getBlockState(pos);
+        if (isSign()) {
+            if (state.getBlock() instanceof SignBlock block && world.getBlockEntity(pos) instanceof SignBlockEntity sign) block.openTextEdit(player, sign, SIGN.equals(kind) ? SignTextSlot.FRONT : SignTextSlot.BACK);
+            return;
+        }
         MenuProvider factory = state.getMenuProvider(world, pos);
         if (factory != null) player.openMenu(factory);
         else state.useWithoutItem(world, player, new BlockHitResult(new Vec3(where.hitX, where.hitY, where.hitZ), Direction.valueOf(where.side), pos, where.inside));
     }
 
-    /** Render thread: opens the screens the server has no part in. */
-    void reopen(Minecraft client) {
-        if (kind == null) return;
-        switch (kind) {
-            case INVENTORY -> client.gui.setScreen(new InventoryScreen(client.player));
-            case CREATIVE -> {
-                Access.setCreativeTab(tab == null ? null : Identifier.tryParse(tab));
-                client.gui.setScreen(new CreativeModeInventoryScreen(client.player, client.player.connection.enabledFeatures(),
-                        client.options.operatorItemsTab().get()));
-                if (client.gui.screen() instanceof CreativeModeInventoryScreen creative) {
-                    Access.setCreative(creative, text, scroll);
-                    creative.getMenu().setCarried(read(held, client.level.registryAccess()));
-                }
-            }
-            case MENU -> client.gui.setScreen(new PauseScreen(true));
-            case OPTIONS -> client.gui.setScreen(new OptionsScreen(new PauseScreen(true), client.options));
-            case ADVANCEMENTS -> client.gui.setScreen(new AdvancementsScreen(client.player.connection.getAdvancements()));
-            case STATISTICS -> client.gui.setScreen(new StatsScreen(null, client.player.getStats()));
-            case CHAT -> client.gui.setScreen(new ChatScreen(text == null ? "" : text, false));
-            case BOOK -> {
-                ItemStack book = client.player.getMainHandItem().has(DataComponents.WRITTEN_BOOK_CONTENT)
-                        ? client.player.getMainHandItem() : client.player.getOffhandItem();
-                BookViewScreen.BookAccess contents = BookViewScreen.BookAccess.fromItem(book);
-                if (contents == null) return;
-                BookViewScreen screen = new BookViewScreen(contents);
-                client.gui.setScreen(screen);
-                screen.setPage(page);
-            }
-            default -> {
-            }
-        }
-    }
-
-    /** Render thread, once a container is on screen: its lid was already up and had made its sound. */
-    void settle(Minecraft client) {
-        if (!isContainer()) return;
-        client.getSoundManager().stop();
-        if (where != null && where.entity == null) Access.raiseLid(client.level, where.pos());
+    /** The prices in the file already have what a villager thinks of you in them, and it would be taken off once more. */
+    private static void talk(ServerPlayer player, AbstractVillager merchant) {
+        Stat<?> talks = Stats.CUSTOM.get(Stats.TALKED_TO_VILLAGER);
+        int before = player.getStats().getValue(talks);
+        for (MerchantOffer offer : merchant.getOffers()) offer.resetSpecialPriceDiff();
+        player.interactOn(merchant, InteractionHand.MAIN_HAND, merchant.position());
+        player.getStats().setValue(player, talks, before);
     }
 }

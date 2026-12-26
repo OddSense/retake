@@ -10,6 +10,8 @@ import net.minecraft.network.protocol.game.ClientboundBlockChangedAckPacket;
 import net.minecraft.network.protocol.game.ClientboundBossEventPacket;
 import net.minecraft.network.protocol.game.ClientboundChangeDifficultyPacket;
 import net.minecraft.network.protocol.game.ClientboundContainerClosePacket;
+import net.minecraft.network.protocol.game.ClientboundCooldownPacket;
+import net.minecraft.network.protocol.game.ClientboundEntityEventPacket;
 import net.minecraft.network.protocol.game.ClientboundForgetLevelChunkPacket;
 import net.minecraft.network.protocol.game.ClientboundGameEventPacket;
 import net.minecraft.network.protocol.game.ClientboundLevelChunkWithLightPacket;
@@ -19,13 +21,16 @@ import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveMobEffectPacket;
 import net.minecraft.network.protocol.game.ClientboundRespawnPacket;
+import net.minecraft.network.protocol.game.ClientboundSetChunkCacheRadiusPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetExperiencePacket;
-import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ClientboundSetObjectivePacket;
 import net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket;
+import net.minecraft.network.protocol.game.ClientboundSetSimulationDistancePacket;
+import net.minecraft.network.protocol.game.ClientboundStopSoundPacket;
 import net.minecraft.network.protocol.game.ClientboundTrackedWaypointPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket;
+import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ChunkMap;
@@ -34,11 +39,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.entity.EntityEvent;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.lighting.LevelLightEngine;
 import net.minecraft.world.scores.DisplaySlot;
 import net.minecraft.world.scores.Objective;
@@ -73,18 +81,19 @@ public final class Resync {
         MinecraftServer server = world.getServer();
         WorldJournal wj = save.journals.get(world);
         List<Packet<?>> away = new ArrayList<>();
-        for (ServerBossEvent bar : Access.bossBars(server)) {
+        for (ServerBossEvent bar : WorldAccess.bossBars(server)) {
             if (bar.getPlayers().contains(player)) away.add(ClientboundBossEventPacket.createRemovePacket(bar.getId()));
         }
+        for (Identifier group : WorldAccess.cooldowns(player).keySet()) away.add(new ClientboundCooldownPacket(group, 0));
         for (MobEffectInstance effect : player.getActiveEffects()) away.add(new ClientboundRemoveMobEffectPacket(player.getId(), effect.getEffect()));
-        for (UUID id : Access.onLocatorBar(player)) away.add(ClientboundTrackedWaypointPacket.removeWaypoint(id));
+        for (UUID id : WorldAccess.onLocatorBar(player)) away.add(ClientboundTrackedWaypointPacket.removeWaypoint(id));
         for (PlayerTeam team : server.getScoreboard().getPlayerTeams()) away.add(ClientboundSetPlayerTeamPacket.createRemovePacket(team));
         Set<Objective> objectives = new HashSet<>();
         for (DisplaySlot slot : DisplaySlot.values()) {
             Objective objective = server.getScoreboard().getDisplayObjective(slot);
             if (objective != null && objectives.add(objective)) away.add(new ClientboundSetObjectivePacket(objective, ClientboundSetObjectivePacket.METHOD_REMOVE));
         }
-        return new Known(world.dimension(), Access.shownTo(player), Access.chunksSent(player),
+        return new Known(world.dimension(), WorldAccess.shownTo(player), WorldAccess.chunksSent(player),
                 wj == null ? LongSets.EMPTY_SET : new LongOpenHashSet(wj.sections.keySet()), away,
                 player.containerMenu != player.inventoryMenu, player.isDeadOrDying());
     }
@@ -102,8 +111,13 @@ public final class Resync {
             if (!known.entities.isEmpty()) handler.send(new ClientboundRemoveEntitiesPacket(known.entities));
             known.away.forEach(handler::send);
         }
+        // A record that's playing may never have been put in. Music isn't part of the world.
+        for (SoundSource category : SoundSource.values()) {
+            if (category != SoundSource.MASTER && category != SoundSource.MUSIC && category != SoundSource.UI) handler.send(new ClientboundStopSoundPacket(null, category));
+        }
         if (player.containerMenu != player.inventoryMenu) player.closeContainer();
-        else if (known == null || known.container) handler.send(new ClientboundContainerClosePacket(0));
+        // The death screen's button only works once, and they may have pressed it already. Closed while dead, a new one opens.
+        else if (known == null || known.container || player.isDeadOrDying()) handler.send(new ClientboundContainerClosePacket(0));
 
         boolean elsewhere = known == null || known.world != world.dimension();
         boolean respawn = elsewhere || known.dead && !player.isDeadOrDying();
@@ -116,7 +130,12 @@ public final class Resync {
             }
         }
         if (respawn) handler.send(new ClientboundRespawnPacket(player.createCommonSpawnInfo(world), (byte) 0));
-        Access.setAlive(handler, respawn, player.isDeadOrDying());
+        WorldAccess.setAlive(handler, respawn, player.isDeadOrDying());
+        if (known == null) {
+            // It may have put these back to what they were at the save before it gave up.
+            handler.send(new ClientboundSetChunkCacheRadiusPacket(manager.getViewDistance()));
+            handler.send(new ClientboundSetSimulationDistancePacket(manager.getSimulationDistance()));
+        }
 
         handler.send(ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(manager.getPlayers()));
         handler.send(new ClientboundChangeDifficultyPacket(world.getDifficulty(), world.getLevelData().isDifficultyLocked()));
@@ -132,13 +151,21 @@ public final class Resync {
         tellChunks(player, elsewhere ? LongSets.EMPTY_SET : known.chunks, known == null ? LongSets.EMPTY_SET : known.changed);
 
         handler.send(new ClientboundUpdateAttributesPacket(player.getId(), player.getAttributes().getSyncableAttributes()));
-        handler.send(new ClientboundSetEntityDataPacket(player.getId(), Access.allData(player)));
+        handler.send(new ClientboundSetEntityDataPacket(player.getId(), WorldAccess.allData(player)));
         handler.send(new ClientboundSetExperiencePacket(player.experienceProgress, player.totalExperience, player.experienceLevel));
         manager.sendActivePlayerEffects(player);
+        WorldAccess.cooldowns(player).forEach((group, ticks) -> handler.send(new ClientboundCooldownPacket(group, ticks)));
+        GameRules rules = world.getGameRules();
+        handler.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.IMMEDIATE_RESPAWN, rules.get(GameRules.IMMEDIATE_RESPAWN) ? 1 : 0));
+        handler.send(new ClientboundGameEventPacket(ClientboundGameEventPacket.LIMITED_CRAFTING, rules.get(GameRules.LIMITED_CRAFTING) ? 1 : 0));
+        handler.send(new ClientboundEntityEventPacket(player, rules.get(GameRules.REDUCED_DEBUG_INFO) ? EntityEvent.REDUCED_DEBUG_INFO : EntityEvent.FULL_DEBUG_INFO));
+        WorldAccess.startNotesOver(player);
         manager.sendPlayerPermissionLevel(player);
-        Access.sendScoreboard(player);
+        WorldAccess.sendScoreboard(player);
         player.getRecipeBook().sendInitialRecipeBook(player);
-        for (ServerBossEvent bar : Access.bossBars(server)) {
+        // Bars made with a command are for whoever is on their list, even if they weren't here back then.
+        server.getCustomBossEvents().onPlayerConnect(player);
+        for (ServerBossEvent bar : WorldAccess.bossBars(server)) {
             if (bar.isVisible() && bar.getPlayers().contains(player)) handler.send(ClientboundBossEventPacket.createAddPacket(bar));
         }
         manager.sendAllPlayerInfo(player);
@@ -149,7 +176,7 @@ public final class Resync {
         ServerGamePacketListenerImpl handler = player.connection;
         ChunkMap manager = world.getChunkSource().chunkMap;
         LevelLightEngine light = world.getLightEngine();
-        LongSet waiting = Access.askForChunks(player);
+        LongSet waiting = WorldAccess.askForChunks(player);
         LongSet lit = new LongOpenHashSet();
         for (long key : known) {
             ChunkPos pos = new ChunkPos(key);
@@ -173,20 +200,9 @@ public final class Resync {
         for (long key : lit) handler.send(new ClientboundLightUpdatePacket(new ChunkPos(key), light, null, null));
     }
 
-    /** Everything stood still for a while, and what a friend's game did in the meantime doesn't count. */
-    public static void steady(ServerPlayer player) {
-        ServerGamePacketListenerImpl handler = player.connection;
-        handler.send(new ClientboundBlockChangedAckPacket(Integer.MAX_VALUE));
-        handler.teleport(player.getX(), player.getY(), player.getZ(), player.getYRot(), player.getXRot());
-        handler.resetPosition();
-        handler.send(new ClientboundPlayerAbilitiesPacket(player.getAbilities()));
-        handler.send(new ClientboundSetHeldSlotPacket(player.getInventory().getSelectedSlot()));
-        player.containerMenu.sendAllDataToRemote();
-    }
-
     /** Who's on their locator bar, for a game that was put back halfway. */
     public static void tellLocatorBar(ServerPlayer player, Set<UUID> known) {
-        Access.startLocatorBarOver(player, known);
+        WorldAccess.startLocatorBarOver(player, known);
     }
 
     private Resync() {

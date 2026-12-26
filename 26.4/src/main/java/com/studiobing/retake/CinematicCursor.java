@@ -72,6 +72,10 @@ public final class CinematicCursor {
         Access.showPointer(client);
     }
 
+    public static boolean glides() {
+        return gliding;
+    }
+
     /** The mouse is at {@code x, y} now. Returns whether the cursor glides there, and the game shouldn't put it there. */
     public static boolean mouseMoved(double x, double y) {
         if (!gliding) return false;

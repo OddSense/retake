@@ -52,7 +52,8 @@ public class DryWorld {
             List<Long> again = List.of(seq.get(zombie, 9).nextLong(), seq.get(Identifier.withDefaultNamespace("new"), 9).nextLong()); check("  loot dice repeat", again.equals(rolls));
             r = new Copier.Restore(); back.invoke(memory, r); for (Copier.Node n : nodes) r.root(n);
         }
-        Access.shiftStopwatches(server, -9000); Access.startStopwatches(server); check("  stopwatches of a reopened world start at what the files say", watches.get(run).elapsedMilliseconds(Stopwatches.currentTime()) - 1000 < 50);
+        Access.shiftStopwatches(server, -9000); long from = Stopwatches.currentTime(); Access.startStopwatches(server); long to = Stopwatches.currentTime(), since = watches.get(run).elapsedMilliseconds(to) - 1000;
+        check("  stopwatches of a reopened world start at what the files say (" + since + " ms after, in " + (to - from) + ")", since <= to - from + 1);
         st.saveAndJoin(); check("  still saves to disk", Files.walk(dir).filter(Files::isRegularFile).count() >= 3);
         try (Stream<Path> s = Files.walk(dir)) { for (Path p : s.sorted(Comparator.reverseOrder()).toList()) Files.delete(p); }
     }
@@ -70,7 +71,7 @@ public class DryWorld {
     static void saves() throws Exception {
         Class<?> c = com.studiobing.retake.Saves.class, k = com.studiobing.retake.Save.class; List<com.studiobing.retake.Save> all = new ArrayList<>(); com.studiobing.retake.Save first = (com.studiobing.retake.Save) call(c, null, "createInitial", new Class[0]);
         check("Initial Join is number 0, first, and called that " + first.title(), first.number == 0 && first.title().equals("retake.saves.initial") && ((List<?>) f(c, null, "all")).getFirst() == first);
-        all.add(first); for (int i = 1; i <= 27; i++) all.add(new com.studiobing.retake.Save(i)); all.get(2).name = "Boss fight"; List<Integer> gone = ((List<?>) call(c, null, "tooMany", new Class[]{List.class, k, int.class}, all, all.get(4), 20)).stream().map(x -> ((com.studiobing.retake.Save) x).number).toList();
+        all.add(first); for (int i = 1; i <= 27; i++) all.add(new com.studiobing.retake.Save(i)); all.get(2).name = "Boss fight"; List<Integer> gone = ((List<?>) call(c, null, "tooMany", new Class[]{List.class, k, int.class, java.util.function.Predicate.class}, all, all.get(4), 20, (java.util.function.Predicate<String>) name -> false)).stream().map(x -> ((com.studiobing.retake.Save) x).number).toList();
         check("too many saves: the oldest go, Initial Join, named and starred stay " + gone, gone.equals(List.of(1, 3, 5, 6, 7)));
         Path dir = Files.createTempDirectory("dry"); Class<?> stored = Class.forName("com.studiobing.retake.StoredSaves"); for (com.studiobing.retake.Save x : List.of(first, all.get(1))) { call(stored, null, "writeNotes", new Class[]{k, Path.class}, x, dir); Object notes = ((com.google.gson.Gson) f(stored, null, "GSON")).fromJson(Files.readString(dir.resolve("save.json")), Class.forName("com.studiobing.retake.StoredSaves$Notes")); check("  its notes know whether it's Initial Join", (boolean) f(notes.getClass(), notes, "initial") == (x == first)); }
         Files.delete(dir.resolve("save.json")); Files.delete(dir); ((List<?>) f(c, null, "all")).clear();

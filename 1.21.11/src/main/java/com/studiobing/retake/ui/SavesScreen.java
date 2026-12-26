@@ -3,7 +3,9 @@ package com.studiobing.retake.ui;
 import com.studiobing.retake.Cinematic;
 import com.studiobing.retake.CinematicCursor;
 import com.studiobing.retake.MenuHold;
+import com.studiobing.retake.Remote;
 import com.studiobing.retake.Retake;
+import com.studiobing.retake.RetakeClient;
 import com.studiobing.retake.Save;
 import com.studiobing.retake.Saves;
 import com.studiobing.retake.Settings;
@@ -64,6 +66,7 @@ public final class SavesScreen extends Screen {
     private static final int SLOW_W = 150;
     private static final int CINEMATIC_W = 100;
     private static final int QUICK_PLACE_W = 100;
+    private static final int TRANSFER_W = 110;
     private static final int BUTTON_GAP = 4;
     private static final int MIN_DONE = 60;
     /** One row of buttons with the gap to the next. */
@@ -104,6 +107,8 @@ public final class SavesScreen extends Screen {
     private @Nullable ButtonWidget viewButton;
     /** How many rows of settings there are above Done, if they don't all fit next to it. */
     private int rowsAbove;
+    /** Whether there's anyone to hand all this to. */
+    private boolean friends;
     private List<Save> saves = new ArrayList<>();
     /** The save that was clicked, which shows the Rewind button. */
     private @Nullable Save selected;
@@ -155,6 +160,9 @@ public final class SavesScreen extends Screen {
         useLayout();
         addDrawableChild(ButtonWidget.builder(Text.translatable("gui.done"), b -> close())
                 .dimensions(doneX, height - 28, doneWidth, 20).build());
+        friends = !RetakeClient.others().isEmpty();
+        if (friends) addDrawableChild(ButtonWidget.builder(Text.translatable("retake.moderator.title"), b -> client.setScreen(new ModeratorScreen(this)))
+                .dimensions(width - TRANSFER_W - 4, 4, TRANSFER_W, 20).build());
     }
 
     /** No more rows than it takes, but not one that's full and one with a single button either. */
@@ -199,7 +207,7 @@ public final class SavesScreen extends Screen {
         super.tick();
         List<Save> now = new ArrayList<>(Saves.list());
         java.util.Collections.reverse(now);
-        if (!now.equals(saves)) clearAndInit();
+        if (!now.equals(saves) || friends == RetakeClient.others().isEmpty()) clearAndInit();
     }
 
     private void switchView() {
@@ -232,7 +240,7 @@ public final class SavesScreen extends Screen {
     private void load(Save save) {
         if (!save.canRewind()) return;
         close();
-        Retake.rewindTo(client, save);
+        RetakeClient.rewindTo(client, save);
     }
 
     private void askDelete(Save save) {
@@ -289,6 +297,8 @@ public final class SavesScreen extends Screen {
         if (s.thumbnailId != null) {
             context.drawTexture(RenderPipelines.GUI_TEXTURED, s.thumbnailId, x, y, 0, 0, l.pictureW, l.pictureH,
                     s.thumbWidth, s.thumbHeight, s.thumbWidth, s.thumbHeight);
+        } else {
+            Remote.wantPicture(s);
         }
         // Darker behind the rewind symbol, or it can't be seen on snow.
         if (showsRewind(s)) context.fill(x, y, x + l.pictureW, y + l.pictureH, 0x50000000);
@@ -436,7 +446,9 @@ public final class SavesScreen extends Screen {
 
     @Override
     public void close() {
-        client.setScreen(parent);
+        // In a friend's world everything has to go on at the same time, so the host closes it.
+        if (Remote.menuIsUp()) Remote.closeMenu();
+        else client.setScreen(parent);
     }
 
     @Override

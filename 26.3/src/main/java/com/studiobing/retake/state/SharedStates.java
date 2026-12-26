@@ -22,7 +22,7 @@ public final class SharedStates {
 
     SharedStates(MinecraftServer server) {
         storage = server.getDataStorage();
-        atSave = new HashMap<>(Access.states(storage));
+        atSave = new HashMap<>(WorldAccess.states(storage));
     }
 
     /**
@@ -50,7 +50,7 @@ public final class SharedStates {
     /** Ones read since the save go back to how they were read, ones made since are gone. */
     static void putBack(SavedDataStorage storage, Map<SavedDataType<?>, Optional<SavedData>> atSave,
                         Map<SavedDataType<?>, Object> since, Copier.Restore restore) {
-        Map<SavedDataType<?>, Optional<SavedData>> live = Access.states(storage);
+        Map<SavedDataType<?>, Optional<SavedData>> live = WorldAccess.states(storage);
         live.putAll(atSave);
         for (Map.Entry<SavedDataType<?>, Object> e : since.entrySet()) {
             if (e.getValue() instanceof Copier.Node node) {

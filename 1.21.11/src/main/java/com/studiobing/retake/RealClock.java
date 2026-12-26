@@ -19,6 +19,7 @@ public final class RealClock {
         Access.shiftHud(client.inGameHud, millis);
         Access.shiftToasts(client.getToastManager(), millis);
         Access.shiftChat(client.getMessageHandler(), millis);
+        Access.shiftCounted(client, millis);
     }
 
     /*

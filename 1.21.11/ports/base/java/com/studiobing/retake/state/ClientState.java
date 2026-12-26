@@ -1,7 +1,5 @@
 package com.studiobing.retake.state;
 
-import java.util.function.Function;
-import org.jspecify.annotations.Nullable;
 import com.studiobing.retake.Retake;
 import com.studiobing.retake.Save;
 import com.studiobing.retake.copy.Copier;
@@ -15,10 +13,12 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.particle.SpellParticle;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
+import net.minecraft.client.tutorial.TutorialSteps;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.util.Util;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.CreativeModeTab;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.entity.EnchantingTableBlockEntity;
@@ -26,6 +26,8 @@ import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.lighting.LevelLightEngine;
+import org.jspecify.annotations.Nullable;
+
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -33,6 +35,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * The half of a save that lives in your game: the world as your game draws it, every entity and particle in it, and
@@ -49,7 +52,16 @@ public final class ClientState {
     private final List<Object> targets = new ArrayList<>();
     private long luck;
     private @Nullable Screen screen;
-    private List<List<Object>> widgets = List.of();
+    private ScreenParts parts = ScreenParts.NONE;
+    private DebugLines debug;
+    /** Which charts of F3 are up, and how far it is with counting frames. */
+    private boolean[] charts;
+    private long[] frames;
+    /** Sneaking and the like, if those are set to toggle. */
+    private int[] toggles;
+    /** The tab the creative inventory shows, or opens with. The game keeps it outside of the screen. */
+    private CreativeModeTab creativeTab;
+    private TutorialSteps tutorial;
     private double cursorX, cursorY;
     /** Every captured object, with a name for the checker's report. */
     final List<Root> roots = new ArrayList<>();
@@ -77,6 +89,21 @@ public final class ClientState {
         this.world = world;
     }
 
+    /** When the game starts. */
+    public static void prepare() {
+        Blocks.screen = new Blocks.Screen() {
+            @Override
+            public void drawAgain(int x, int y, int z) {
+                Minecraft.getInstance().levelRenderer.setSectionDirty(x, y, z);
+            }
+
+            @Override
+            public void mixColorsAgain(ChunkPos pos) {
+                Minecraft.getInstance().level.onChunkLoaded(pos);
+            }
+        };
+    }
+
     public static ClientState capture(Minecraft client, Save save, SoundState sound) {
         ClientLevel world = client.level;
         ClientState s = new ClientState(world);
@@ -100,7 +127,6 @@ public final class ClientState {
         TIMING.lap("block entities");
         wj.centerX = Access.mapCenterX(map);
         wj.centerZ = Access.mapCenterZ(map);
-        wj.radius = Access.mapRadius(map);
 
         List<Entity> entities = new ArrayList<>();
         for (Entity e : world.entitiesForRendering()) entities.add(e);
@@ -112,16 +138,19 @@ public final class ClientState {
         }
         TIMING.lap(entities.size() + " entities");
 
-        s.add("world", world, Access.worldSkips(world));
+        s.add("world", world, Access.seenSkips(world));
         s.add("interaction", client.gameMode);
         s.add("hud", client.gui);
         s.add("particles", client.particleEngine);
         s.add("toasts", client.getToastManager());
+        s.add("tutorial", client.getTutorial());
         s.add("chat", client.getChatListener());
         s.add("music", client.getMusicManager());
         s.add("network", client.getConnection(), Access.networkSkips(client.getConnection()));
         s.add("camera", client.gameRenderer.getMainCamera());
         s.add("heldItem", client.gameRenderer.itemInHandRenderer);
+        // Rain makes the distance hazy, which comes and goes slowly.
+        for (Object haze : Access.haze()) s.add("haze", haze);
         s.shallow("gameRenderer", client.gameRenderer, Access.overlay(client.gameRenderer));
         s.shallow("worldRenderer", client.levelRenderer, Access.worldRendererDeep(client.levelRenderer));
         s.shallow("lightmap", client.gameRenderer.lightTexture(),
@@ -129,6 +158,9 @@ public final class ClientState {
         for (Object smoother : Access.mouseSmoothers(client.mouseHandler)) s.add("mouse", smoother);
         for (Object animator : Access.animators(client.getTextureManager())) s.shallow("texture", animator);
         for (Object needle : Access.needles()) s.add("needle", needle);
+        s.add("messages", Carried.in(save.toClient));
+        // What the charts of F3 show, if any of them is up.
+        for (Object log : Access.chartLogs(client)) s.add("charts", log);
         // Potion swirls and enchanting table pages each have dice of their own.
         s.add("swirls", SpellParticle.RANDOM);
         s.add("pages", EnchantingTableBlockEntity.RANDOM);
@@ -136,7 +168,8 @@ public final class ClientState {
         s.screen = client.screen;
         if (s.screen != null) {
             s.shallow("screen", s.screen);
-            s.widgets = Access.widgets(s.screen);
+            s.parts = ScreenParts.of(s.screen);
+            for (Object part : s.parts.all) s.shallow("part of the screen", part);
             s.cursorX = Access.cursorX(client.mouseHandler);
             s.cursorY = Access.cursorY(client.mouseHandler);
         }
@@ -156,9 +189,15 @@ public final class ClientState {
         s.attackCooldown = Access.attackCooldown(client);
         s.trackingTick = Access.trackingTick(client);
         s.uptimeInTicks = Access.uptimeInTicks(client);
+        s.creativeTab = Access.openTab();
+        s.tutorial = client.options.tutorialStep;
         s.perspective = client.options.getCameraType();
         s.hudHidden = client.options.hideGui;
         s.smoothCamera = client.options.smoothCamera;
+        s.debug = DebugLines.now(client);
+        s.frames = Access.counted(client);
+        s.charts = Access.charts(client);
+        s.toggles = Access.toggles(client.options);
 
         s.fadeStart.ensureCapacity(Access.builtChunks(client.levelRenderer).size());
         for (SectionRenderDispatcher.RenderSection built : Access.builtChunks(client.levelRenderer)) {
@@ -195,7 +234,7 @@ public final class ClientState {
         List<Consumer<Copier.Capture>> out = new ArrayList<>();
         ClientLevel world = client.level;
         for (Entity e : world.entitiesForRendering()) out.add(c -> c.root(e));
-        Set<Object> skip = Access.worldSkips(world);
+        Set<Object> skip = Access.seenSkips(world);
         out.add(c -> c.root(world, skip));
         for (Object o : new Object[]{client.gameMode, client.gui, client.particleEngine,
                 client.getToastManager(), client.getConnection(), client.gameRenderer.getMainCamera(),
@@ -268,7 +307,7 @@ public final class ClientState {
             client.screen = screen;
         }
         if (screen == null) return;
-        Access.setWidgets(screen, widgets);
+        parts.putBack();
         int w = client.getWindow().getGuiScaledWidth(), h = client.getWindow().getGuiScaledHeight();
         if (screen.width != w || screen.height != h) screen.resize(w, h);
         KeyMapping.releaseAll();
@@ -291,6 +330,7 @@ public final class ClientState {
         Blocks.redraw = false;
         Journals.restoring = save;
         boolean crossing = !sameWorld(client);
+        Object recipes = client.player == null ? null : client.player.getRecipeBook().getCollections();
         try {
             if (crossing) {
                 // The world you left is still remembered by the save, chunks and all. Only its drawing has to start over.
@@ -320,15 +360,22 @@ public final class ClientState {
             // Sounds first: starting them again adds subtitles, which the HUD restore then sets back.
             sound.restore(client, restore);
             TIMING.lap("sound");
+            SectionPos drawn = Access.cameraSection(client.levelRenderer);
+            parts.scrollBack();
             for (Root r : roots) restore.root(r.node);
             TIMING.lap("everything else");
 
-            if (crossing) Access.forgetCamera(client.levelRenderer);
+            if (!drawn.equals(Access.cameraSection(client.levelRenderer))) Blocks.redraw = true;
+            Access.forgetCamera(client.levelRenderer);
+            Access.lightAgain(client.gameRenderer.lightTexture());
             Luck.setClient(luck);
             client.player = player;
+            if (player.getRecipeBook().getCollections() != recipes) Access.searchRecipesAgain(client);
             client.setCameraEntity(cameraEntity);
             client.hitResult = (net.minecraft.world.phys.HitResult) crosshairTarget;
             client.crosshairPickEntity = targetedEntity;
+            Access.setOpenTab(creativeTab);
+            client.options.tutorialStep = tutorial;
             // Only now, because closing the death screen while still dead opens a new one.
             restoreScreen(client);
             Access.setItemUseCooldown(client, itemUseCooldown);
@@ -338,6 +385,8 @@ public final class ClientState {
             client.options.setCameraType(perspective);
             client.options.hideGui = hudHidden;
             client.options.smoothCamera = smoothCamera;
+            debug.back(client);
+            Access.setToggles(client.options, toggles);
 
             Access.reuploadAnimations(client.getTextureManager());
             client.getMapTextureManager().resetData();
@@ -359,9 +408,6 @@ public final class ClientState {
             if (chunk != null && wj.chunksAtSave.get(chunk.getPos().toLong()) != chunk) dropChunk(map, i, chunk, light);
         }
         world.getChunkSource().updateViewCenter(wj.centerX, wj.centerZ);
-        if (Access.mapRadius(map) != wj.radius) {
-            Retake.LOG.warn("Render distance changed since the save; some chunks may be missing until resent");
-        }
         for (var entry : wj.chunksAtSave.long2ObjectEntrySet()) {
             LevelChunk chunk = entry.getValue();
             ChunkPos pos = chunk.getPos();
@@ -434,33 +480,35 @@ public final class ClientState {
     // ================================================================ after the freeze
 
     /**
-     * The parts of the screen that still move while frozen (toasts, the HUD and held back messages use the real clock)
+     * The parts of the screen that still move while frozen (toasts, the HUD and held back messages use the real clock,
+     * and the haze of rain moves with every frame)
      * go back to their saved state, every frozen frame and once more right before the game carries on. The view keys
-     * (third person, hidden HUD, smooth camera) go back too.
+     * (third person, hidden HUD, smooth camera, F3) and those that are set to toggle go back too.
      */
     public void reapply(Minecraft client) {
         Copier.Restore restore = new Copier.Restore();
         for (Root r : roots) {
-            if (r.name.equals("hud") || r.name.equals("toasts") || r.name.equals("chat")) {
+            if (r.name.equals("hud") || r.name.equals("toasts") || r.name.equals("chat") || r.name.equals("haze") || r.name.equals("charts")) {
                 restore.root(r.node);
             }
         }
         client.options.setCameraType(perspective);
         client.options.hideGui = hudHidden;
         client.options.smoothCamera = smoothCamera;
+        debug.back(client);
+        Access.setCharts(client, charts);
+        Access.setCounted(client, frames);
+        Access.setToggles(client.options, toggles);
     }
 
     /** The chunk fade-in times, shifted so faded-in chunks stay faded in. */
     public void restoreFades(Minecraft client, long shift) {
         for (SectionRenderDispatcher.RenderSection built : Access.builtChunks(client.levelRenderer)) {
-            long sp = built.getSectionNode();
-            if (fadeStart.containsKey(sp)) {
-                long t = fadeStart.get(sp);
-                Access.setFadeStart(built, t == 0 ? 0 : t + shift);
-            } else if (Access.fadeStart(built) != 0) {
-                // Wasn't drawn at the save, but is now: it was rebuilt by the rewind and should look settled.
-                Access.setFadeStart(built, 1);
-            }
+            long then = fadeStart.get(built.getSectionNode());
+            if (then != 0) Access.setFadeStart(built, then + shift);
+            // Wasn't drawn at the save, but is now, like what was behind you. Without this it would fade in, and again the next
+            // time something in it changes.
+            else if (Access.fadeStart(built) != 0) Access.setFadeStart(built, 1);
         }
     }
 

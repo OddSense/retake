@@ -48,7 +48,7 @@ public final class QuickPlace {
 
     /** Whether the game would do something with the click if the tick was right now. */
     private static boolean ready(MinecraftClient client) {
-        if (client.getServer() == null || client.world == null || client.player == null || client.interactionManager == null) return false;
+        if (client.getServer() == null && !Remote.on() || client.world == null || client.player == null || client.interactionManager == null) return false;
         if (client.currentScreen != null || client.getOverlay() != null || client.isPaused()) return false;
         if (Timeline.clientFrozen || Curtain.up() || Checker.active()) return false;
         ClientPlayerEntity player = client.player;

@@ -6,7 +6,6 @@ import com.studiobing.retake.copy.Copier;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
-import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
 import net.minecraft.server.level.ServerLevel;
@@ -40,8 +39,8 @@ final class Blocks {
     static void writeSection(LevelChunk chunk, int index, LevelChunkSection saved, boolean client) {
         LevelChunkSection[] live = chunk.getSections();
         LevelChunkSection current = live[index];
-        if (current == saved || Access.storedAlike(current.getStates(), saved.getStates())
-                && Access.storedAlike(current.getBiomes(), saved.getBiomes())) return;
+        if (current == saved || WorldAccess.storedAlike(current.getStates(), saved.getStates())
+                && WorldAccess.storedAlike(current.getBiomes(), saved.getBiomes())) return;
         Level world = chunk.getLevel();
         int sectionY = chunk.getSectionYFromSectionIndex(index);
         ChunkPos cp = chunk.getPos();
@@ -84,16 +83,23 @@ final class Blocks {
         if (client) {
             // Changed light schedules its own redraws, so only sections touching a changed block are asked for here.
             redraw = true;
-            var renderer = Minecraft.getInstance().levelRenderer;
-            if (otherBiomes) {
-                renderer.setSectionDirtyWithNeighbors(cp.x, sectionY, cp.z);
-                return;
-            }
+            if (otherBiomes) screen.mixColorsAgain(cp);
             for (int i = 0; i < 27; i++) {
-                if ((touched & 1 << i) != 0) renderer.setSectionDirty(cp.x + i % 3 - 1, sectionY + i / 9 - 1, cp.z + i / 3 % 3 - 1);
+                if (otherBiomes || (touched & 1 << i) != 0) screen.drawAgain(cp.x + i % 3 - 1, sectionY + i / 9 - 1, cp.z + i / 3 % 3 - 1);
             }
         }
     }
+
+    /** What shows a world. A server has none. */
+    public interface Screen {
+        void drawAgain(int sectionX, int sectionY, int sectionZ);
+
+        /** Grass, leaves and water have other colors there now. */
+        default void mixColorsAgain(ChunkPos pos) {
+        }
+    }
+
+    public static Screen screen = (x, y, z) -> { };
 
     /** The sections that have to be drawn again when the block at this spot changes: its own, and any it borders. */
     static int around(int x, int y, int z) {
@@ -153,14 +159,14 @@ final class Blocks {
         if (chunk.getBlockEntities().get(pos) != r.be()) {
             chunk.addAndRegisterBlockEntity(r.be());
             drawAgain(chunk, pos);
-        } else Access.updateTicker(chunk, r.be());
+        } else WorldAccess.updateTicker(chunk, r.be());
     }
 
     /** A drawn section remembers the chests and signs in it, so it has to be drawn again when one is swapped. */
     private static void drawAgain(LevelChunk chunk, BlockPos pos) {
         if (!chunk.getLevel().isClientSide()) return;
         redraw = true;
-        Minecraft.getInstance().levelRenderer.setSectionDirty(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
+        screen.drawAgain(pos.getX() >> 4, pos.getY() >> 4, pos.getZ() >> 4);
     }
 
     /**
@@ -184,17 +190,19 @@ final class Blocks {
     private static void finish(Level world) {
         LevelLightEngine light = world.getChunkSource().getLightEngine();
         java.util.Set<LevelChunk> chunks = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
-        for (Changed c : changed) {
-            if (c.chunk.getLevel() != world) continue;
-            chunks.add(c.chunk);
-            if (LightEngine.hasDifferentLightProperties(c.before, c.after)) light.checkBlock(c.pos);
-            if (world instanceof ServerLevel sw) sw.updatePOIOnBlockStateChange(c.pos, c.before, c.after);
-        }
+        for (Changed c : changed) if (c.chunk.getLevel() == world) chunks.add(c.chunk);
+        // Before any light is asked for: a server works that out on another thread, which begins once there's enough of it and
+        // doesn't wait for the rest. With the surface of the take that's thrown away it would get it wrong for good.
         for (LevelChunk chunk : chunks) {
             EnumSet<Heightmap.Types> types = EnumSet.noneOf(Heightmap.Types.class);
             for (var e : chunk.getHeightmaps()) types.add(e.getKey());
             Heightmap.primeHeightmaps(chunk, types);
             chunk.getSkyLightSources().fillFrom(chunk);
+        }
+        for (Changed c : changed) {
+            if (c.chunk.getLevel() != world) continue;
+            if (LightEngine.hasDifferentLightProperties(c.before, c.after)) light.checkBlock(c.pos);
+            if (world instanceof ServerLevel sw) sw.updatePOIOnBlockStateChange(c.pos, c.before, c.after);
         }
         changed.removeIf(c -> c.chunk.getLevel() == world);
     }

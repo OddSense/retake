@@ -35,8 +35,8 @@ public class JournalTest {
         world = (ServerLevel) U.allocateInstance(ServerLevel.class); ServerChunkCache cache = (ServerChunkCache) U.allocateInstance(ServerChunkCache.class); set(world, "chunkSource", cache);
         for (Field f : ServerLevel.class.getDeclaredFields()) if (f.getType().getSimpleName().equals("LevelDebugSynchronizers")) { Object d = U.allocateInstance(f.getType()); for (Field g : f.getType().getDeclaredFields()) if (Map.class.isAssignableFrom(g.getType()) && !Modifier.isStatic(g.getModifiers())) U.putObject(d, U.objectFieldOffset(g), g.getType() == Map.class ? new HashMap<>() : U.allocateInstance(g.getType())); U.putObject(world, U.objectFieldOffset(f), d); }
         long[] at = new long[4]; ChunkAccess[] last = new ChunkAccess[4]; ChunkStatus[] full = new ChunkStatus[4]; Arrays.fill(full, ChunkStatus.FULL);
-        Holder<Biome> plains = Holder.direct(null); IdMap<Holder<Biome>> one = new IdMapper<>(); ((IdMapper<Holder<Biome>>) one).add(plains);
-        Strategy<BlockState> blocks = Strategy.createForBlockStates(net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY); Strategy<Holder<Biome>> biomes = Strategy.createForBiomes(one);
+        for (int i = 0; i < 3; i++) GROWS.add(Holder.Reference.createStandAlone(new HolderOwner<>() { }, net.minecraft.resources.ResourceKey.create(net.minecraft.core.registries.Registries.BIOME, net.minecraft.resources.Identifier.withDefaultNamespace("b" + i)))); Holder<Biome> plains = GROWS.get(0); IdMap<Holder<Biome>> one = new IdMapper<>(); GROWS.forEach(((IdMapper<Holder<Biome>>) one)::add);
+        Strategy<BlockState> blocks = Strategy.createForBlockStates(net.minecraft.world.level.block.Block.BLOCK_STATE_REGISTRY); Strategy<Holder<Biome>> biomes = kinds = Strategy.createForBiomes(one);
         for (int i = 0; i < 4; i++) {
             LevelChunk c = (LevelChunk) U.allocateInstance(LevelChunk.class); ChunkPos pos = new ChunkPos(i % 2, i / 2); set(c, "level", world); set(c, "chunkPos", pos); set(c, "loaded", true); set(c, "unsaved", true);
             set(c, "blockEntities", new it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap<>()); set(c, "pendingBlockEntities", new HashMap<>()); set(c, "tickersInLevel", new HashMap<>()); set(c, "levelHeightAccessor", LevelHeightAccessor.create(0, TALL * 16)); set(c, "heightmaps", new HashMap<>());
@@ -46,6 +46,18 @@ public class JournalTest {
         set(cache, "lastChunkPos", at); set(cache, "lastChunk", last); set(cache, "lastChunkStatus", full); set(cache, "mainThread", Thread.currentThread());
         check(Journals.loadedChunk(world, new BlockPos(17, 5, 3)) == chunks.get(1), "finds its chunks");
     }
+
+    static final List<Holder<Biome>> GROWS = new ArrayList<>(); static Strategy<Holder<Biome>> kinds; static int regrown;
+    /** What /fillbiome does to one chunk. */
+    static void grow(LevelChunk c, Random r) throws Exception {
+        Journals.beforeBiomeChange(c); regrown++; int part = r.nextInt(TALL); Holder<Biome> to = GROWS.get(r.nextInt(GROWS.size()));
+        for (int k = 0; k < TALL; k++) {
+            LevelChunkSection s = c.getSections()[k]; PalettedContainer<Holder<Biome>> fresh = new PalettedContainer<>(GROWS.get(0), kinds);
+            for (int i = 0; i < 64; i++) fresh.getAndSetUnchecked(i & 3, i >> 4, i >> 2 & 3, k == part && r.nextInt(3) > 0 ? to : s.getBiomes().get(i & 3, i >> 4, i >> 2 & 3));
+            set(s, "biomes", fresh);
+        }
+    }
+    static Object[] grown() { Object[] all = new Object[4 * TALL * 64]; int n = 0; for (LevelChunk c : chunks) for (LevelChunkSection s : c.getSections()) for (int i = 0; i < 64; i++) all[n++] = s.getBiomes().get(i & 3, i >> 4, i >> 2 & 3); return all; }
 
     static BlockPos somewhere(Random r) { return new BlockPos(r.nextInt(32), r.nextInt(TALL * 16), r.nextInt(32)); }
     static LevelChunk at(BlockPos p) { return chunks.get((p.getX() >> 4) + (p.getZ() >> 4) * 2); }
@@ -60,7 +72,7 @@ public class JournalTest {
     }
 
     /** One save, and everything as it was then. */
-    record Moment(Save save, BlockState[] blocks, Map<BlockPos, BlockEntity> entities, Map<BlockPos, Integer> signals) { }
+    record Moment(Save save, BlockState[] blocks, Map<BlockPos, BlockEntity> entities, Map<BlockPos, Integer> signals, Object[] grown) { }
     static BlockState[] picture() { BlockState[] all = new BlockState[4 * TALL * 4096]; int n = 0; for (LevelChunk c : chunks) for (LevelChunkSection s : c.getSections()) for (int i = 0; i < 4096; i++) all[n++] = s.getBlockState(i & 15, i >> 8, i >> 4 & 15); return all; }
     static Map<BlockPos, BlockEntity> entities() { Map<BlockPos, BlockEntity> all = new HashMap<>(); for (LevelChunk c : chunks) all.putAll(c.getBlockEntities()); return all; }
     static int made; static Copier.Thrift thrift = new Copier.Thrift();
@@ -68,7 +80,7 @@ public class JournalTest {
         Save save = new Save(++made); WorldJournal wj = new WorldJournal(world, false); for (LevelChunk c : chunks) wj.loadedAtSave.add(c.getPos().pack());
         thrift.next(Journals.copyBlockEntities(wj, chunks)); save.journals.put(world, wj); Saves.active.add(save); Journals.started();
         Map<BlockPos, BlockEntity> be = entities(); Map<BlockPos, Integer> signals = new HashMap<>(); be.forEach((p, e) -> signals.put(p, ((ComparatorBlockEntity) e).getOutputSignal()));
-        return new Moment(save, picture(), be, signals);
+        return new Moment(save, picture(), be, signals, grown());
     }
     static final Field CHANGED; static { try { CHANGED = com.studiobing.retake.state.Blocks.class.getDeclaredField("changed"); CHANGED.setAccessible(true); } catch (Exception e) { throw new RuntimeException(e); } }
     static void rewind(Moment to) throws Exception {
@@ -77,6 +89,7 @@ public class JournalTest {
         for (var e : new ArrayList<>(wj.blockEntities.entrySet())) com.studiobing.retake.state.Blocks.restoreBlockEntity(at(e.getKey()), e.getKey(), e.getValue(), restore);
         Journals.restoring = null; ((List<?>) CHANGED.get(null)).clear();
         BlockState[] is = picture(); int off = 0; for (int i = 0; i < is.length; i++) if (is[i] != to.blocks[i]) off++; check(off == 0, off + " blocks wrong back at save " + to.save.number);
+        check(Arrays.equals(grown(), to.grown), "other biomes back at save " + to.save.number);
         Map<BlockPos, BlockEntity> be = entities(); check(be.keySet().equals(to.entities.keySet()), "block entities: " + be.size() + " instead of " + to.entities.size());
         for (var e : to.entities.entrySet()) { BlockEntity b = be.get(e.getKey()); check(b == e.getValue() && !b.isRemoved() && ((ComparatorBlockEntity) b).getOutputSignal() == to.signals.get(e.getKey()), "a block entity isn't what it was"); }
     }
@@ -88,6 +101,7 @@ public class JournalTest {
             BlockPos corner = somewhere(r);
             for (int i = r.nextInt(12); i > 0; i--) place(r.nextInt(3) > 0 ? new BlockPos(corner.getX() & 24 | r.nextInt(8), corner.getY() & 40 | r.nextInt(8), corner.getZ() & 24 | r.nextInt(8)) : somewhere(r), KINDS[r.nextInt(KINDS.length)]);
             List<BlockEntity> here = new ArrayList<>(entities().values()); for (int i = r.nextInt(6); i > 0 && !here.isEmpty(); i--) { BlockEntity be = here.get(r.nextInt(here.size())); Journals.beforeBlockEntityChange(world, be.getBlockPos()); ((ComparatorBlockEntity) be).setOutputSignal(r.nextInt(16)); }
+            if (r.nextInt(10) == 0) grow(chunks.get(r.nextInt(4)), r);
             if (r.nextInt(3) == 0) all.add(save());
             if (r.nextInt(12) == 0 && !all.isEmpty()) {
                 Moment to = all.get(r.nextInt(all.size())); if (r.nextBoolean()) { // the quiet ones of a take that's thrown away are gone, real ones stay
@@ -99,7 +113,7 @@ public class JournalTest {
         }
         Collections.shuffle(all, r); for (Moment m : all) { rewind(m); back++; }
         Set<Object> copies = Collections.newSetFromMap(new IdentityHashMap<>()); int held = 0; for (Moment m : all) for (LevelChunkSection[] s : m.save.journals.get(world).sections.values()) for (LevelChunkSection x : s) if (x != null) { held++; copies.add(x); }
-        System.out.println("DRYBLOCKS " + back + " times back, " + all.size() + " saves hold " + held + " sections, " + copies.size() + " different ones");
+        System.out.println("DRYBLOCKS " + back + " times back, " + all.size() + " saves hold " + held + " sections, " + copies.size() + " different ones, biomes changed " + regrown + " times");
         check(back > 300 && copies.size() < held * 0.75, "too little tried or shared");
         // What a flood of changes costs with this many saves.
         for (int many : new int[]{1, 20, 50}) for (int round = 0; round < 6; round++) {

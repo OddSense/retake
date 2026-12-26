@@ -10,7 +10,7 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>All of it goes through the game's own ping messages, with the meaning packed into their number. Those are handled in
  * order with everything else, which is what makes it possible to say "everything before this". And a game without this
- * mod answers them as well: it sends the same number back, so even there the host knows what it has seen.
+ * mod answers them as well: it sends the same number back, so the host knows if one ever gets in.
  */
 enum Signal {
     /** The host says which version of this it speaks. A game that doesn't, or not at all, sends it back as it is. */
@@ -40,10 +40,14 @@ enum Signal {
     /** A save isn't needed anymore. */
     FORGET,
     /** A friend's game doesn't have a copy of this save, or not anymore. */
-    DROPPED;
+    DROPPED,
+    /** Everything a friend sees is there and drawn. */
+    READY,
+    /** For how long their game stood still for the last quiet save, in tenths of a millisecond. */
+    TOOK;
 
     /** Goes up whenever two versions of this mod wouldn't understand each other. */
-    static final int VERSION = 1;
+    static final int VERSION = 3;
 
     private static final int MARK = 0x5270_0000, MASK = 0xFFF0_0000;
     private static final Signal[] ALL = values();
