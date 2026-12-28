@@ -362,6 +362,7 @@ public final class ClientState {
             }
             Blocks.finishClient(world);
             if (crossing) Access.announceChunks(world);
+            for (long pos : wj.sections.keySet()) MapChunks.lookAgain(world, ChunkPos.getX(pos), ChunkPos.getZ(pos));
             TIMING.lap("block entities and light");
             restoreEntities(client, wj, restore);
             TIMING.lap("entities");
@@ -444,6 +445,7 @@ public final class ClientState {
             world.setSectionRangeDirty(pos.x() - 1, world.getMinSectionY(), pos.z() - 1, pos.x() + 1,
                     world.getMaxSectionY(), pos.z() + 1);
             SodiumChunks.chunkIsBack(world, pos.x(), pos.z());
+            MapChunks.lookAgain(world, pos.x(), pos.z());
         }
     }
 

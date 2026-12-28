@@ -162,7 +162,7 @@ public final class OnServer extends Side {
         save.worldOnly = true;
         try {
             save.copyWorld(now);
-        } catch (RuntimeException | StackOverflowError e) {
+        } catch (RuntimeException | LinkageError | VirtualMachineError e) {
             // Something of another mod's, most likely. Everyone else goes on playing.
             Retake.LOG.error("Couldn't copy the world for {}", save, e);
             Trail.failed(save);
@@ -265,7 +265,7 @@ public final class OnServer extends Side {
         Party.clear(WorldAccess.entries(now.packetProcessor()));
         try {
             save.server.restore(now, save);
-        } catch (RuntimeException | StackOverflowError e) {
+        } catch (RuntimeException | LinkageError | VirtualMachineError e) {
             Retake.LOG.error("The world is only half way back at {}. Start the server again, and go back to a save from the menu", save);
             throw e;
         }

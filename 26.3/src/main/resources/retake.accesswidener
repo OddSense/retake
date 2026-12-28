@@ -384,7 +384,6 @@ accessible	method	net/minecraft/server/MinecraftServer	waitUntilNextTick	()V
 accessible	method	net/minecraft/server/PlayerAdvancements	registerListeners	(Lnet/minecraft/server/ServerAdvancementManager;)V
 accessible	method	net/minecraft/server/level/ChunkMap	getPlayerViewDistance	(Lnet/minecraft/server/level/ServerPlayer;)I
 accessible	method	net/minecraft/server/level/ChunkMap	save	(Lnet/minecraft/world/level/chunk/ChunkAccess;)Z
-accessible	method	net/minecraft/server/level/ChunkMap	updateChunkTracking	(Lnet/minecraft/server/level/ServerPlayer;)V
 accessible	method	net/minecraft/server/level/ServerChunkCache	broadcastChangedChunks	(Lnet/minecraft/util/profiling/ProfilerFiller;)V
 accessible	method	net/minecraft/server/level/ServerChunkCache	getChunkFutureMainThread	(IILnet/minecraft/world/level/chunk/status/ChunkStatus;Z)Ljava/util/concurrent/CompletableFuture;
 accessible	method	net/minecraft/server/level/ServerPlayer	synchronizeSpecialItemUpdates	(Lnet/minecraft/world/item/ItemStack;)V

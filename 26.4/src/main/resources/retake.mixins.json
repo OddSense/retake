@@ -16,6 +16,7 @@
     "TickManagerMixin",
     "WorldChunkMixin",
     "WorldTickSchedulerMixin",
+    "server.ChunkSender",
     "server.LevelStorageSessionMixin",
     "server.MinecraftServerMixin",
     "server.PersistentStateManagerMixin",

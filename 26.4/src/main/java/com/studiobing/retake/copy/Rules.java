@@ -100,7 +100,12 @@ import org.apache.commons.lang3.mutable.Mutable;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.lang.reflect.WildcardType;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -109,7 +114,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Sorts every class into one of three kinds for {@link Copier}.
+ * Sorts every class into one of five kinds for {@link Copier}.
  *
  * <ul>
  *   <li><b>VALUE</b>: never changes once made (text, block states, registry entries, records). Remembered by reference.</li>
@@ -118,6 +123,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *   <li><b>THROUGH</b>: never changes itself, but holds on to something that does: a piece of game code that keeps its own
  *   timer (villagers looking for a bed), or a mob's memory with a time limit. Remembered by reference, and what's inside
  *   is copied.</li>
+ *   <li><b>LIVE</b>: belongs to another mod and only works as it is right now, like a buffer on the graphics card or an open file. Not even
+ *   what points at it is put back.</li>
  *   <li><b>OWNED</b>: everything else. Copied field by field, all the way down.</li>
  * </ul>
  *
@@ -128,7 +135,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * renamed ({@code net.minecraft.class_1234}), and only class literals get renamed along with them when the mod is built.
  */
 public final class Rules {
-    public enum Kind { VALUE, BOUNDARY, THROUGH, OWNED }
+    public enum Kind { VALUE, BOUNDARY, THROUGH, LIVE, OWNED }
 
     private static final ClassValue<Kind> KINDS = new ClassValue<>() {
         @Override
@@ -169,10 +176,7 @@ public final class Rules {
             "io.netty.", "org.lwjgl.", "org.slf4j.", "org.apache.logging.", "com.mojang.blaze3d.", "com.mojang.renderpearl.",
             "com.mojang.brigadier.",
             "com.mojang.jtracy.", "com.google.common.cache.", "com.google.common.util.concurrent.", "oshi.",
-            "net.fabricmc.", "net.irisshaders.", "net.caffeinemc.",
-            // Online services that hang everything they have on the player list: friends, outfits, their own connections.
-            // None of it belongs to the world, and copying it took longer than copying your whole game.
-            "gg.essential.", "de.maxhenkel.voicechat.", "kotlin.coroutines.", "kotlinx."};
+            "net.fabricmc.", "net.irisshaders.", "net.caffeinemc.", "kotlin.coroutines.", "kotlinx."};
 
     /**
      * Parts of those packages that do hold game state. Lithium keeps the list of what every mob is doing right now in a
@@ -182,8 +186,35 @@ public final class Rules {
     private static final String[] OWNED_PACKAGES = {
             "net.caffeinemc.mods.lithium.common.util.collections.", "net.caffeinemc.mods.lithium.common.hopper."};
 
-    /** Lithium's listeners for things moving near a hopper. They're signed up with the world, so the live ones stay. */
-    private static final String LIVE_PACKAGE = "net.caffeinemc.mods.lithium.common.tracking.";
+    private static final String[] LIVE_PACKAGES = {
+            // Lithium's listeners for things moving near a hopper. They're signed up with the world, so the live ones stay.
+            "net.caffeinemc.mods.lithium.common.tracking.",
+            // Online services that hang everything they have on the player list: friends, outfits, their own connections.
+            // None of it belongs to the world, and copying it took longer than copying your whole game.
+            "gg.essential.", "cc.cosmetica.", "de.maxhenkel.voicechat.", "su.plo.voice.",
+            // Outfits and emotes on every player, drawn by a program outside of Java. It gets told where its things are in memory,
+            // and if they aren't there anymore the game is gone without an error.
+            "org.polyfrost.polyplus.", "org.polyfrost.plusrenderer.",
+            // Maps, and land drawn far away. Xaero's hang the whole map on your connection, which is more than all of the game
+            // has, and going back to a buffer they had thrown away since the save crashed the game.
+            "xaero.", "com.seibel.distanthorizons.",
+            // How Create draws, with memory it asks the computer for itself. There's not even an error if that's gone, only no game.
+            "dev.engine_room.flywheel.", "com.zurrtum.create.client.flywheel.",
+            // Controllers and headsets hang on the way you walk. One that was unplugged since the save can't be used anymore.
+            "dev.isxander.controlify.", "org.vivecraft.",
+            // What two games are sending each other, on your connection.
+            "ch.endte.syncmatica.", "com.moulberry.axiom.world_",
+            // Where every step's sound comes from, together with its settings, its files and a look for updates.
+            "eu.ha3.presencefootsteps.sound.SoundEngine",
+            // A list that another thread works through at the same time.
+            "fun.qu_an.minecraft.asyncparticles.client.util.", "fabric.fun.qu_an.minecraft.asyncparticles.client.util."};
+
+    /** Open files, connections and devices. Going back to one that was closed since the save would crash the game or hang it. */
+    private static final Class<?>[] OPEN = {
+            java.io.InputStream.class, java.io.OutputStream.class, java.io.RandomAccessFile.class, java.nio.Buffer.class,
+            java.nio.channels.Channel.class, java.nio.file.WatchService.class, java.nio.file.WatchKey.class, java.net.Socket.class,
+            // Whoever has one of these also has something outside of Java that gets thrown away together with it.
+            java.lang.ref.Cleaner.class, java.lang.ref.Cleaner.Cleanable.class};
 
     private static final String[] VALUE_PACKAGES = {
             "java.time.", "java.util.regex.", "com.mojang.serialization.", "com.mojang.datafixers.", "com.mojang.authlib.",
@@ -210,13 +241,14 @@ public final class Rules {
             net.minecraft.core.IdMapper.class, net.minecraft.world.level.chunk.PalettedContainerFactory.class};
 
     /** What only a game has, and a server doesn't (see {@link ScreenRules}). */
-    private static volatile Class<?>[] boundaryToo = {}, ownedToo = {};
+    private static volatile Class<?>[] boundaryToo = {}, ownedToo = {}, graphics = {};
     private static volatile @Nullable Class<?> keptToo;
 
     /** Before anything is copied, or it would be too late for what was looked at already. */
-    static void alsoKnow(Class<?>[] boundary, Class<?>[] owned, Class<?> kept) {
+    static void alsoKnow(Class<?>[] boundary, Class<?>[] owned, Class<?>[] onGraphicsCard, Class<?> kept) {
         boundaryToo = boundary;
         ownedToo = owned;
+        graphics = onGraphicsCard;
         keptToo = kept;
     }
 
@@ -262,12 +294,98 @@ public final class Rules {
         if (Vec3i.class.isAssignableFrom(c) && c != BlockPos.MutableBlockPos.class) return Kind.VALUE;
         if (DataComponentMap.class.isAssignableFrom(c) && !PatchedDataComponentMap.class.isAssignableFrom(c)) return Kind.VALUE;
         for (Class<?> t : ownedToo) if (t.isAssignableFrom(c)) return Kind.OWNED;
+        if (onGraphicsCard(c)) return Kind.LIVE;
         for (Class<?> t : boundaryToo) if (t.isAssignableFrom(c)) return Kind.BOUNDARY;
         for (Class<?> t : BOUNDARY_TYPES) if (t.isAssignableFrom(c)) return Kind.BOUNDARY;
         for (String p : VALUE_PACKAGES) if (name.startsWith(p)) return Kind.VALUE;
         for (String p : OWNED_PACKAGES) if (name.startsWith(p)) return Kind.OWNED;
+        if (live(c) || outside(c)) return Kind.LIVE;
         for (String p : BOUNDARY_PACKAGES) if (name.startsWith(p)) return Kind.BOUNDARY;
-        return Kind.OWNED;
+        return draws(c) ? Kind.LIVE : Kind.OWNED;
+    }
+
+    /** From one of those packages, or made out of something that is. */
+    private static boolean live(Class<?> c) {
+        for (Class<?> k = c; k != null; k = k.getSuperclass()) {
+            for (String p : LIVE_PACKAGES) if (k.getName().startsWith(p)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Whether it has something of its own on the graphics card. Other mods hang such things on the game's, and swap them for new
+     * ones whenever they like. The old one is thrown away then, and drawing with it again would crash the game. The same goes for
+     * everything else that can be closed, but only in other mods: the game itself has nothing like that where it matters.
+     */
+    private static boolean draws(Class<?> c) {
+        boolean game = c.getName().startsWith("net.minecraft.") || c.getName().startsWith("com.mojang.");
+        for (Class<?> k = c; k != null && k != Object.class; k = k.getSuperclass()) {
+            Field[] fields = fields(k);
+            // Made to work together with yet another mod, which isn't there. Nobody can look inside.
+            if (fields == null) return true;
+            for (Field f : fields) if (!Modifier.isStatic(f.getModifiers()) && (onGraphicsCard(f) || !game && open(f.getType()))) return true;
+        }
+        return false;
+    }
+
+    private static boolean onGraphicsCard(Field f) {
+        Type type;
+        try {
+            type = f.getGenericType();
+        } catch (RuntimeException | LinkageError e) {
+            type = f.getType();
+        }
+        return onGraphicsCard(type);
+    }
+
+    private static boolean onGraphicsCard(Type type) {
+        if (type instanceof ParameterizedType p) {
+            for (Type of : p.getActualTypeArguments()) if (onGraphicsCard(of)) return true;
+            return onGraphicsCard(p.getRawType());
+        }
+        if (type instanceof WildcardType w) return onGraphicsCard(w.getUpperBounds()[0]);
+        if (type instanceof GenericArrayType a) return onGraphicsCard(a.getGenericComponentType());
+        if (!(type instanceof Class<?> c)) return false;
+        while (c.isArray()) c = c.getComponentType();
+        for (Class<?> g : graphics) if (g.isAssignableFrom(c)) return true;
+        return false;
+    }
+
+    private static boolean open(Class<?> c) {
+        while (c.isArray()) c = c.getComponentType();
+        for (Class<?> o : OPEN) if (o.isAssignableFrom(c)) return true;
+        return c.getName().startsWith("org.lwjgl.") || c.getName().startsWith("java.lang.foreign.") || outside(c);
+    }
+
+    private static final ClassValue<Boolean> OUTSIDE = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> c) {
+            // Java's own and the game's are all looked after somewhere else.
+            if (c.getClassLoader() == null || c.getName().startsWith("net.minecraft.") || c.getName().startsWith("com.mojang.")) return false;
+            try {
+                for (Method m : c.getDeclaredMethods()) if (Modifier.isNative(m.getModifiers())) return true;
+            } catch (LinkageError e) {
+                // Made to work together with yet another mod, which isn't there.
+            }
+            return c.getSuperclass() != null && outside(c.getSuperclass());
+        }
+    };
+
+    /**
+     * Whether it's done by a program outside of Java, which is where another mod's own graphics or physics come from. All Java
+     * has of those is a number that says where they are in memory. An old number ends the whole game, without an error.
+     */
+    private static boolean outside(Class<?> c) {
+        return OUTSIDE.get(c);
+    }
+
+    /** What a class has, or null if one of those things is from a mod that isn't there. */
+    static Field @Nullable [] fields(Class<?> c) {
+        try {
+            return c.getDeclaredFields();
+        } catch (LinkageError e) {
+            return null;
+        }
     }
 
     private static final Field[] NONE = {};
@@ -279,7 +397,7 @@ public final class Rules {
             for (Field f : type.getDeclaredFields()) {
                 if (Modifier.isStatic(f.getModifiers()) || f.getType().isPrimitive()) continue;
                 Kind kind = classify(f.getType());
-                if (kind == Kind.VALUE || kind == Kind.BOUNDARY) continue;
+                if (kind == Kind.VALUE || kind == Kind.BOUNDARY || kind == Kind.LIVE) continue;
                 try {
                     f.setAccessible(true);
                     out.add(f);
@@ -334,7 +452,7 @@ public final class Rules {
         return Level.class.isAssignableFrom(t) || PacketListener.class.isAssignableFrom(t)
                 || EntityInLevelCallback.class.isAssignableFrom(t) || MinecraftServer.class.isAssignableFrom(t)
                 || keptToo != null && keptToo.isAssignableFrom(t) || Connection.class.isAssignableFrom(t)
-                || PlayerList.class.isAssignableFrom(t) || t.getName().startsWith(LIVE_PACKAGE);
+                || PlayerList.class.isAssignableFrom(t) || onGraphicsCard(f) || open(t) || KINDS.get(t) == Kind.LIVE;
     }
 
     private static final Set<Class<?>> WARNED = Collections.newSetFromMap(new ConcurrentHashMap<>());

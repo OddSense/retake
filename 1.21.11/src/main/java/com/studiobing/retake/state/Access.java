@@ -645,7 +645,21 @@ public final class Access extends WorldAccess {
      * picture stood still a second time.
      */
     public static void finishDrawing() {
-        org.lwjgl.opengl.GL11.glFinish();
+        if (drawsWithOpenGl()) org.lwjgl.opengl.GL11.glFinish();
+    }
+
+    /**
+     * Some mods have the game draw with Vulkan, and those hand over every frame on their own, shown or not. Asking OpenGL for
+     * anything then doesn't even give an error: the whole game is gone on the spot, without a crash report.
+     */
+    private static boolean drawsWithOpenGl() {
+        if (org.lwjgl.glfw.GLFW.glfwGetCurrentContext() == 0) return false;
+        try {
+            org.lwjgl.opengl.GL.getCapabilities();
+            return true;
+        } catch (IllegalStateException e) {
+            return false;
+        }
     }
 
     // ---- sound

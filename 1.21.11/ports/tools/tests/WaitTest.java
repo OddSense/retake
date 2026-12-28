@@ -45,7 +45,9 @@ public class WaitTest {
             CompletableFuture.runAsync(() -> server.execute(() -> mobs.updateChunkStatus(pos, Visibility.TICKING))).join(); Side.here.stillBusy();
             t = System.nanoTime(); WorldAccess.waitForTicking(world, chunks); took[1] = (System.nanoTime() - t) / 1_000_000; right[1] = mobs.canPositionTick(pos);
         };
-        if (asTask) { CompletableFuture.runAsync(() -> server.execute(rewind)).join(); while (took[1] < 0 && server.pollTask()) { } } else rewind.run();
+        if (asTask) { CompletableFuture.runAsync(() -> server.execute(rewind)).join(); long until = System.nanoTime() + 20_000_000_000L;
+            // The server only does this while it has time left before its next tick. On a busy computer that time is over before it started.
+            while (took[1] < 0 && System.nanoTime() < until) { U.putLong(server, U.objectFieldOffset(field(server, "nextTickTimeNanos")), Util.getNanos() + 50_000_000L); server.pollTask(); } } else rewind.run();
         String where = asTask ? "in a hosted world" : "on a server";
         JournalTest.check(right[0] && took[0] < 2000, "mobs of a chunk " + where + ": read " + right[0] + " after " + took[0] + " ms");
         JournalTest.check(right[1], "a chunk " + where + " didn't come to life in " + took[1] + " ms");

@@ -220,7 +220,7 @@ public final class Follower {
         Saves.active.add(save);
         try {
             game.copy(client, save, before);
-        } catch (RuntimeException | StackOverflowError e) {
+        } catch (RuntimeException | LinkageError | VirtualMachineError e) {
             Retake.LOG.warn("Couldn't copy the game for the host's {}", save, e);
             drop(save);
             answer(Signal.DROPPED, number);
@@ -280,7 +280,7 @@ public final class Follower {
         said = false;
         try {
             game.goBack(client, save);
-        } catch (RuntimeException | StackOverflowError e) {
+        } catch (RuntimeException | LinkageError | VirtualMachineError e) {
             Retake.LOG.warn("Couldn't go back to the host's {}", save, e);
             goingBack = null;
             game.letGo(client);

@@ -11,7 +11,7 @@
 # The check opens no game: it hooks the mod onto the real game code, copies and restores one of everything a save can
 # hold, and tries out luck, shared data, block updates, chunks, the minds of mobs, the game's clock over a few rewinds, the
 # gliding cursor, open screens, going back by seconds, clicking faster than the game ticks, friends in the world, what they have when
-# they come and go, and copies of a world that's being written into. And it does the same with the code of a server, which has none of what a screen needs.
+# they come and go, copies of a world that's being written into, and what other mods hang on the game's things. And it does the same with the code of a server, which has none of what a screen needs.
 set -u
 here="${0:A:h}"; mod="${here:h}"; desktop="${mod:h}"
 names=(26.3 26.4); typeset -A folder game reach
@@ -90,7 +90,7 @@ check() { # name
     sed "s/^/$n: /" "$w/side.txt"
 
     local plain=$(tr ':' '\n' <<< "$libs" | grep -v 'net.fabricmc.fabric-api\|dev-launch-injector\|fabric-log4j-util' | tr '\n' ':') t bad=0; local -a args
-    for t in DryWorld DryRun DryChunks DryMobs DryClock DryCursor DryTrail DryPlace DryParty DryHomes DryFiles DryScreen; do
+    for t in DryWorld DryRun DryChunks DryMobs DryClock DryCursor DryTrail DryPlace DryParty DryHomes DryFiles DryScreen DryOthers; do
         args=(); [[ $t == DryRun ]] && args=("$w/reach.txt")
         rsync -a "$w/run/" "$w/$t/"; room
         (cd "$w/$t" && "$bin/java" -Djava.awt.headless=true -Dfabric.noGui=true -Dfabric.gameJarPath="$loom/minecraft-client.jar" -cp "$plain" "$here/tools/KnotCheck.java" "$g" "$jar" $t $args) > "$w/$t.txt" 2>&1 &
@@ -101,7 +101,7 @@ check() { # name
     sed -En "s/.*(SERVER [0-9]+ game classes.*)/$n: \1/p" "$w/server-log.txt"
     for t in "$w"/Dry*.txt; do grep -Eq 'DRY[A-Z]+ .*[0-9]+ (wrong|bad)' "$t" || echo "$n: ${${t:t}:r} didn't get to the end: $(grep -Eom1 'Caused by: .*|Exception.*' "$t")"; done
     grep -h '^RESULT' "$w/DryRun.txt" | sed "s/^RESULT/$n:/"; sed -n "s/.*\[STDOUT\]: \(DRY.*\)/$n: \1/p" "$w"/Dry*.txt; sed -n "s/^DRYCURSOR/$n: DRYCURSOR/p" "$w/DryCursor.txt"; sed -En "s/^(DRY|WRONG)/$n: \\1/p" "$w/DryTrail.txt" "$w/DryParty.txt" "$w/DryHomes.txt" "$w/DryFiles.txt"
-    grep -q 'SERVER .* 0 problems' "$w/server-log.txt" && grep -q '^RESULT.* 0 problems' "$w/DryRun.txt" && grep -q 'DRYWORLD 0 wrong' "$w/DryWorld.txt" && grep -q 'DRYCHUNKS 0 wrong' "$w/DryChunks.txt" && grep -q 'DRYMOBS 0 wrong' "$w/DryMobs.txt" && grep -q 'DRYCLOCK 0 wrong' "$w/DryClock.txt" && grep -q 'DRYCURSOR 0 wrong' "$w/DryCursor.txt" && grep -q 'DRYTRAIL 0 wrong' "$w/DryTrail.txt" && grep -q 'DRYPLACE 0 wrong' "$w/DryPlace.txt" && grep -q 'DRYPARTY 0 wrong' "$w/DryParty.txt" && grep -q 'DRYHOMES 0 wrong' "$w/DryHomes.txt" && grep -q 'DRYFILES 0 wrong' "$w/DryFiles.txt" && grep -q 'DRYSCREEN 0 wrong' "$w/DryScreen.txt" && grep -q 'DRYRUN .* 0 bad' "$w/DryRun.txt" || { echo "$n: something's wrong, see $w"; return 1; }
+    grep -q 'SERVER .* 0 problems' "$w/server-log.txt" && grep -q '^RESULT.* 0 problems' "$w/DryRun.txt" && grep -q 'DRYWORLD 0 wrong' "$w/DryWorld.txt" && grep -q 'DRYCHUNKS 0 wrong' "$w/DryChunks.txt" && grep -q 'DRYMOBS 0 wrong' "$w/DryMobs.txt" && grep -q 'DRYCLOCK 0 wrong' "$w/DryClock.txt" && grep -q 'DRYCURSOR 0 wrong' "$w/DryCursor.txt" && grep -q 'DRYTRAIL 0 wrong' "$w/DryTrail.txt" && grep -q 'DRYPLACE 0 wrong' "$w/DryPlace.txt" && grep -q 'DRYPARTY 0 wrong' "$w/DryParty.txt" && grep -q 'DRYHOMES 0 wrong' "$w/DryHomes.txt" && grep -q 'DRYFILES 0 wrong' "$w/DryFiles.txt" && grep -q 'DRYSCREEN 0 wrong' "$w/DryScreen.txt" && grep -q 'DRYOTHERS 0 wrong' "$w/DryOthers.txt" && grep -q 'DRYRUN .* 0 bad' "$w/DryRun.txt" || { echo "$n: something's wrong, see $w"; return 1; }
     echo "$n is fine: $jar"
 }
 
@@ -122,9 +122,14 @@ original() {
     local plain=$(tr ':' '\n' <<< "$libs" | grep -v 'net_fabricmc\|/fabric-[a-z-]*-v[0-9]\|/fabric-api\|renderer-indigo\|mappings.jar\|dev-launch-injector\|fabric-log4j-util' | tr '\n' ':')"$w/names.jar"
     for s in game server; do cp "$jar" "$w/$s/mods/retake.jar"; cp "$(find ~/.gradle/caches/modules-2/files-2.1/net.fabricmc.fabric-api/fabric-api/"$api" -name "fabric-api-$api.jar" | head -1)" "$w/$s/mods/"; done
     (cd "$w/game" && "$bin/java" -Djava.awt.headless=true -Dfabric.noGui=true -Dfabric.gameJarPath="$loom/minecraft-client.jar" -cp "$plain" "$here/tools/KnotCheck.java" "$g" "$jar") > "$w/game.txt" 2>&1 &
+    # A game without OpenGL, as with mods that draw with Vulkan.
+    mkdir -p "$w/drawing"; "$bin/javac" -proc:none -d "$w/drawing" "$here"/tools/tests-1.21.11/DryDrawing.java || return 1
+    rsync -a "$w/game/" "$w/draw/"; echo '{"schemaVersion":1,"id":"drytest","version":"1","name":"dry"}' > "$w/drawing/fabric.mod.json"; "$bin/jar" cf "$w/draw/mods/tests.jar" -C "$w/drawing" .
+    (cd "$w/draw" && "$bin/java" -Djava.awt.headless=true -Dfabric.noGui=true -Dfabric.gameJarPath="$loom/minecraft-client.jar" -cp "$plain" "$here/tools/KnotCheck.java" "$g" "$jar" DryDrawing) > "$w/drawing.txt" 2>&1 &
     (cd "$w/server" && "$bin/java" -Djava.awt.headless=true -Dfabric.gameJarPath="$loom/minecraft-extracted_server.jar" -Dretake.server="$w/server.txt" -Dretake.start=net.minecraft.class_155.method_36208,net.minecraft.class_2966.method_12851 -cp "$plain" "$here/tools/KnotCheck.java" "$g" "$jar") > "$w/server-log.txt" 2>&1 &
     wait
     sed -En "s/.*(SERVER [0-9]+ game classes.*)/$g: \1/p" "$w/server-log.txt"; sed -n "s/^RESULT/$g:/p" "$w/game.txt"
+    grep -q 'DRYDRAWING 0 wrong' "$w/drawing.txt" && echo "$g: DRYDRAWING 0 wrong of 1" || { echo "$g: without OpenGL the game is gone: $(grep -Eom1 'FATAL.*|Caused by: .*|Exception.*' "$w/drawing.txt")"; return 1; }
     grep -q 'SERVER .* 0 problems' "$w/server-log.txt" && grep -q '^RESULT.* 0 problems' "$w/game.txt" || { echo "$g: something's wrong, see $w"; return 1; }
     echo "$g is fine: $jar"
 }

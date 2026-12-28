@@ -12,6 +12,7 @@ public class Reach {
         };
         try (JarFile j = new JarFile(a[0])) { for (JarEntry e : Collections.list(j.entries())) { String n = e.getName(); if (!n.endsWith(".class") || !(n.startsWith("net/minecraft") || n.startsWith("com/mojang"))) continue;
             try { all.add(Class.forName(n.substring(0, n.length() - 6).replace('/', '.'), false, cl)); } catch (Throwable t) { } } }
+        Class.forName("com.studiobing.retake.copy.ScreenRules", true, cl).getMethod("add").invoke(null);
         classify = Class.forName("com.studiobing.retake.copy.Rules", true, cl).getDeclaredMethod("classify", Class.class); classify.setAccessible(true);
         for (String r : a[1].split(",")) for (String o : r.split("\\|")) { try { Class<?> c = Class.forName(o, false, cl); for (Class<?> s : below(c)) { owned.putIfAbsent(s.getName(), "ROOT"); push(s); } if (!Modifier.isAbstract(c.getModifiers())) push(c); break; } catch (ClassNotFoundException e) { } }
         while (!todo.isEmpty()) walk(todo.poll());
@@ -36,7 +37,7 @@ public class Reach {
         Class<?> c = (Class<?>) t; while (c.isArray()) c = c.getComponentType(); if (c.isPrimitive() || c == Object.class) return;
         List<Class<?>> can = c.getName().startsWith("net.minecraft") || c.getName().startsWith("com.mojang") ? below(c) : List.of(c);
         if (c.getName().startsWith("java.lang.Comparable") || c.getName().startsWith("java.util.function") ) return;
-        for (Class<?> s : can) { String k = kind(s); (k.equals("OWNED") ? owned : k.equals("BOUNDARY") ? boundary : value).putIfAbsent(s.getName(), via); if (k.equals("OWNED")) push(s); }
+        for (Class<?> s : can) { String k = kind(s); (k.equals("OWNED") ? owned : k.equals("BOUNDARY") || k.equals("LIVE") ? boundary : value).putIfAbsent(s.getName(), via); if (k.equals("OWNED")) push(s); }
     }
     static String kind(Class<?> c) throws Exception { return classify.invoke(null, c).toString(); }
 }

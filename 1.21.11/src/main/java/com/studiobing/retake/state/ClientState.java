@@ -354,6 +354,7 @@ public final class ClientState {
                 if (chunk != null) Blocks.restoreBlockEntity(chunk, e.getKey(), e.getValue(), restore);
             }
             Blocks.finishClient(world);
+            for (long pos : wj.sections.keySet()) MapChunks.lookAgain(world, ChunkPos.getPackedX(pos), ChunkPos.getPackedZ(pos));
             TIMING.lap("block entities and light");
             restoreEntities(client, wj, restore);
             TIMING.lap("entities");
@@ -439,6 +440,7 @@ public final class ClientState {
                     world.getTopSectionCoord(), pos.z + 1);
             client.worldRenderer.scheduleNeighborUpdates(pos);
             SodiumChunks.chunkIsBack(world, pos.x, pos.z);
+            MapChunks.lookAgain(world, pos.x, pos.z);
         }
     }
 

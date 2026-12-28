@@ -206,7 +206,7 @@ public final class Timeline {
         long start = System.nanoTime();
         try {
             save.copyWorld(server);
-        } catch (RuntimeException | StackOverflowError e) {
+        } catch (RuntimeException | LinkageError | VirtualMachineError e) {
             // Something of another mod's, most likely. The game goes on.
             Retake.LOG.error("Couldn't copy the world for {}", save, e);
             requested.compareAndSet(save, null);
@@ -413,7 +413,7 @@ public final class Timeline {
         SoundState sound;
         try {
             sound = copyGame(client, save, before);
-        } catch (RuntimeException | StackOverflowError e) {
+        } catch (RuntimeException | LinkageError | VirtualMachineError e) {
             // Something of another mod's, most likely. The game goes on, and the save is whatever gets to the disk.
             Retake.LOG.error("Couldn't copy your game for {}", save, e);
             dropCopy(save);
@@ -431,7 +431,7 @@ public final class Timeline {
                 SoundNotes sounds = SoundNotes.of(client, sound);
                 save.sounds = sounds == null ? null : sounds::toJson;
                 Thumbnails.take(client, save);
-            } catch (RuntimeException | StackOverflowError e) {
+            } catch (RuntimeException | LinkageError | VirtualMachineError e) {
                 // Those are only for later, once the world was closed.
                 Retake.LOG.error("Couldn't write everything down for {}", save, e);
             }

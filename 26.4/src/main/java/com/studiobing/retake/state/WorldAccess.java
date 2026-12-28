@@ -4,6 +4,7 @@ import com.google.common.collect.ImmutableList;
 import com.mojang.serialization.Dynamic;
 import com.studiobing.retake.StoredSaves;
 import com.studiobing.retake.copy.Copier;
+import com.studiobing.retake.mixin.server.ChunkSender;
 import io.netty.channel.Channel;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntList;
@@ -20,6 +21,7 @@ import net.minecraft.network.PacketProcessor;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundSetCameraPacket;
+import net.minecraft.network.protocol.game.ClientboundSetChunkCacheCenterPacket;
 import net.minecraft.network.protocol.game.ClientboundTrackedWaypointPacket;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.resources.Identifier;
@@ -362,8 +364,27 @@ public class WorldAccess {
         LongSet waiting = player.connection.chunkSender.pendingChunks;
         waiting.clear();
         player.setChunkTrackingView(ChunkTrackingView.EMPTY);
-        player.level().getChunkSource().chunkMap.updateChunkTracking(player);
+        sendChunks(player);
         return waiting;
+    }
+
+    /** Sends a player the chunks they should see by now but don't have, and takes the others away. */
+    private static void sendChunks(ServerPlayer player) {
+        ChunkMap manager = player.level().getChunkSource().chunkMap;
+        ChunkTrackingView before = player.getChunkTrackingView();
+        ((ChunkSender) manager).retake$sendWatchPackets(player);
+        if (player.getChunkTrackingView() != before) return;
+        // Another mod (VMP) looks after this in a way of its own, and knows where the player is, but not what they're missing.
+        ChunkPos middle = player.chunkPosition();
+        ChunkTrackingView now = ChunkTrackingView.of(middle, manager.getPlayerViewDistance(player));
+        if (now.equals(before)) return;
+        ServerGamePacketListenerImpl handler = player.connection;
+        if (!(before instanceof ChunkTrackingView.Positioned seen && seen.center().equals(middle))) handler.send(new ClientboundSetChunkCacheCenterPacket(middle.x(), middle.z()));
+        ChunkTrackingView.difference(before, now, pos -> {
+            LevelChunk chunk = manager.getChunkToSend(pos.pack());
+            if (chunk != null) handler.chunkSender.markChunkPendingToSend(chunk);
+        }, pos -> handler.chunkSender.dropChunk(player, pos));
+        player.setChunkTrackingView(now);
     }
 
     /** Everything a player's game shows, by number. */
@@ -442,7 +463,7 @@ public class WorldAccess {
     /** Sends a player the chunks that are missing if they can see further now than their game went back to, or takes some away. */
     static void seeAsFarAsNow(ServerPlayer player) {
         ChunkMap manager = player.level().getChunkSource().chunkMap;
-        if (player.getChunkTrackingView() instanceof ChunkTrackingView.Positioned seen && seen.viewDistance() != manager.getPlayerViewDistance(player)) manager.updateChunkTracking(player);
+        if (player.getChunkTrackingView() instanceof ChunkTrackingView.Positioned seen && seen.viewDistance() != manager.getPlayerViewDistance(player)) sendChunks(player);
     }
 
     /** Has the game tell a player everything they've achieved again, and every map they look at. */

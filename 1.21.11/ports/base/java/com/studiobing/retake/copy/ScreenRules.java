@@ -2,6 +2,8 @@ package com.studiobing.retake.copy;
 
 import com.mojang.blaze3d.audio.Listener;
 import com.mojang.blaze3d.buffers.GpuBuffer;
+import com.mojang.blaze3d.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.buffers.GpuFence;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.pipeline.RenderTarget;
 import com.mojang.blaze3d.platform.NativeImage;
@@ -32,6 +34,7 @@ import net.minecraft.client.renderer.ItemInHandRenderer;
 import net.minecraft.client.renderer.LevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MapRenderer;
+import net.minecraft.client.renderer.MappableRingBuffer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.PostChain;
 import net.minecraft.client.renderer.RenderBuffers;
@@ -94,12 +97,17 @@ public final class ScreenRules {
             Listener.class, Sound.class, WeighedSoundEvents.class, MusicManager.class,
             com.mojang.blaze3d.audio.Channel.class, ChannelAccess.ChannelHandle.class};
 
+    /** Gone for good once they're closed. */
+    private static final Class<?>[] GRAPHICS = {
+            GpuBuffer.class, GpuBufferSlice.class, GpuFence.class, GpuTexture.class, GpuTextureView.class,
+            MappableRingBuffer.class, RenderTarget.class, AbstractTexture.class, NativeImage.class, ByteBufferBuilder.class};
+
     /** Sound instances are plain state (volume, position, done) that the rewind restores. */
     private static final Class<?>[] OWNED = {SoundInstance.class};
 
     /** When the game starts. */
     public static void add() {
-        Rules.alsoKnow(BOUNDARY, OWNED, Minecraft.class);
+        Rules.alsoKnow(BOUNDARY, OWNED, GRAPHICS, Minecraft.class);
     }
 
     private ScreenRules() {

@@ -208,7 +208,6 @@ accessible field net/minecraft/server/world/ServerChunkLoadingManager$EntityTrac
 accessible field net/minecraft/server/world/ServerChunkLoadingManager$EntityTracker entry Lnet/minecraft/server/network/EntityTrackerEntry;
 accessible field net/minecraft/server/world/ServerChunkLoadingManager$EntityTracker entity Lnet/minecraft/entity/Entity;
 accessible method net/minecraft/server/world/ServerChunkLoadingManager$EntityTracker <init> (Lnet/minecraft/server/world/ServerChunkLoadingManager;Lnet/minecraft/entity/Entity;IIZ)V
-accessible method net/minecraft/server/world/ServerChunkLoadingManager sendWatchPackets (Lnet/minecraft/server/network/ServerPlayerEntity;)V
 accessible field net/minecraft/server/network/ChunkDataSender chunks Lit/unimi/dsi/fastutil/longs/LongSet;
 accessible field net/minecraft/server/network/ServerWaypointHandler trackers Lcom/google/common/collect/Table;
 accessible field net/minecraft/server/network/ServerWaypointHandler players Ljava/util/Set;

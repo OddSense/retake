@@ -1,5 +1,6 @@
 package com.studiobing.retake.copy;
 
+import com.studiobing.retake.Retake;
 import org.jspecify.annotations.Nullable;
 import sun.misc.Unsafe;
 
@@ -149,7 +150,12 @@ public final class Copier {
             List<FieldInfo> prims = new ArrayList<>();
             List<FieldInfo> refs = new ArrayList<>();
             for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
-                for (Field f : c.getDeclaredFields()) {
+                Field[] fields = Rules.fields(c);
+                if (fields == null) {
+                    Retake.LOG.warn("{} works with a mod that isn't there, so it can't be saved", c.getName());
+                    continue;
+                }
+                for (Field f : fields) {
                     if (Modifier.isStatic(f.getModifiers())) continue;
                     if (Rules.skipField(f)) continue;
                     Class<?> t = f.getType();
@@ -260,7 +266,7 @@ public final class Copier {
     public static final class Capture {
         private final IdentityHashMap<Object, Node> seen;
         private final Set<Object> skip = Collections.newSetFromMap(new IdentityHashMap<>());
-        private int nodes;
+        private int nodes, level;
 
         public Capture() {
             this(32);
@@ -307,8 +313,11 @@ public final class Copier {
                 Object v = U.getObject(root, l.refs[i].offset);
                 if (v == null) n.refs[i] = null;
                 else if (deepSet.contains(v)) n.refs[i] = root(v);
-                else if (Rules.kind(v) == Rules.Kind.BOUNDARY || l.refs[i].isFinal) n.refs[i] = KEEP;
-                else n.refs[i] = v;
+                else if (l.refs[i].isFinal) n.refs[i] = KEEP;
+                else n.refs[i] = switch (Rules.kind(v)) {
+                    case BOUNDARY, LIVE -> KEEP;
+                    default -> v;
+                };
             }
             return n;
         }
@@ -323,6 +332,7 @@ public final class Copier {
             // Something shared, like the mob a goal belongs to, is always put back on its own. Only pointing at it is
             // what lets Thrift see that the goal is still the same when the mob isn't.
             if (kind == Rules.Kind.BOUNDARY) return v;
+            if (kind == Rules.Kind.LIVE) return KEEP;
             Node existing = seen.get(v);
             if (existing != null) return existing;
             return switch (kind) {
@@ -330,6 +340,12 @@ public final class Copier {
                 case THROUGH -> through(v);
                 default -> v;
             };
+        }
+
+        /** For lists and the like, which are filled again as a whole, so they can't leave a place as it is. */
+        private Object listed(Object v) {
+            Object copy = value(v);
+            return copy == KEEP ? v : copy;
         }
 
         /** The thing itself if nothing inside it can change, which is most of them. */
@@ -374,6 +390,15 @@ public final class Copier {
         }
 
         private Node build(Object o) {
+            level++;
+            try {
+                return level == Deep.FAR ? Deep.go(o, () -> copy(o)) : copy(o);
+            } finally {
+                level--;
+            }
+        }
+
+        private Node copy(Object o) {
             nodes++;
             Class<?> c = o.getClass();
             if (c.isArray()) {
@@ -387,7 +412,7 @@ public final class Copier {
                 } else {
                     Object[] src = (Object[]) o;
                     Object[] out = new Object[src.length];
-                    for (int i = 0; i < src.length; i++) out[i] = value(src[i]);
+                    for (int i = 0; i < src.length; i++) out[i] = listed(src[i]);
                     a.data = out;
                 }
                 return a;
@@ -398,7 +423,7 @@ public final class Copier {
             if (o instanceof AtomicReference<?> ar) {
                 Atom a = new Atom(o);
                 seen.put(o, a);
-                a.ref = value(ar.get());
+                a.ref = listed(ar.get());
                 return a;
             }
             if (o instanceof Map<?, ?> m && Rules.isPlainContainer(c)) {
@@ -409,8 +434,8 @@ public final class Copier {
                 n.vals = new Object[entries.length];
                 for (int i = 0; i < entries.length; i++) {
                     Map.Entry<?, ?> e = (Map.Entry<?, ?>) entries[i];
-                    n.keys[i] = value(e.getKey());
-                    n.vals[i] = value(e.getValue());
+                    n.keys[i] = listed(e.getKey());
+                    n.vals[i] = listed(e.getValue());
                 }
                 return n;
             }
@@ -419,7 +444,7 @@ public final class Copier {
                 seen.put(o, n);
                 Object[] src = all(col);
                 Object[] out = new Object[src.length];
-                for (int i = 0; i < src.length; i++) out[i] = value(src[i]);
+                for (int i = 0; i < src.length; i++) out[i] = listed(src[i]);
                 n.elems = out;
                 return n;
             }
@@ -541,6 +566,7 @@ public final class Copier {
     /** One restore pass. */
     public static final class Restore {
         private final IdentityHashMap<Object, Boolean> done = new IdentityHashMap<>();
+        private int level;
 
         /** Writes the node back into the object it was taken from. */
         public void root(Node n) {
@@ -550,6 +576,19 @@ public final class Copier {
         /** Writes the node's values into {@code dest}, which may be a different object of the same class. */
         public void into(Node n, Object dest) {
             if (dest == null || done.put(dest, Boolean.TRUE) != null) return;
+            level++;
+            try {
+                if (level != Deep.FAR) write(n, dest);
+                else Deep.go(dest, () -> {
+                    write(n, dest);
+                    return dest;
+                });
+            } finally {
+                level--;
+            }
+        }
+
+        private void write(Node n, Object dest) {
             switch (n) {
                 case Obj o -> obj(o, dest);
                 case Coll c -> coll(c, dest);

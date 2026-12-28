@@ -56,7 +56,7 @@ final class Tidy {
     private static void tidy(Copier.Thrift thrift, List<Copier.Node> copies) {
         try {
             thrift.next(copies);
-        } catch (RuntimeException | StackOverflowError e) {
+        } catch (RuntimeException | LinkageError | VirtualMachineError e) {
             Retake.LOG.warn("Couldn't tidy a save", e);
         }
     }
